@@ -31,8 +31,9 @@ and the runtime. All sizes are Q4_K_M GGUF files unless noted, as listed on Hugg
 | SmolLM3 3B | 1.9 GB | ~3 GB | Chat, short summaries; has a thinking mode like Qwen3 | Multilingual beyond its main languages |
 | Phi-4-mini (3.8B) | 2.5 GB | ~3.5 GB | Reasoning, structured output | Multilingual |
 | **Qwen3 4B** (default) | 2.5 GB | ~3.5 GB | Best all-rounder: chat, summary of one conversation, a simple task list | A day summary over many clips, tool calls |
-| Gemma 3n E2B | 3.0 GB | ~4 GB | Multilingual chat, short translation | See the note below |
-| Gemma 3n E4B | 4.5 GB | ~5.5 GB | Closer to a 4B-8B model in quality | See the note below |
+| **Gemma 4 E2B** (Google's phone model, fast) | 3.1 GB (UD-IQ2_M: 2.3 GB) | ~4 GB | Quick replies, short summaries, many languages | Long transcripts; see the note below |
+| **Gemma 4 E4B** (Google's phone model) | 5.0 GB (UD-Q3_K_XL: 4.6 GB) | ~6 GB | Closest to a 4B-8B model; calls tools | See the note below |
+| Gemma 3n E2B / E4B | 3.0 / 4.5 GB | ~4 / ~5.5 GB | The older Gemma phone models | Use Gemma 4 instead |
 | Qwen3 8B | 5.0 GB | ~6-7 GB | Closest to your server's quality | Hot and slow on a phone; leaves little RAM for other apps |
 
 **Default: Qwen3 4B Q4_K_M with thinking off.** Qwen3 "thinks" before it answers,
@@ -42,11 +43,28 @@ single message.
 
 **Fast pick: Qwen3 1.7B** (or 0.6B for titles and classifying only).
 
-**Gemma 3n.** Google built these "E2B/E4B" models for phones: with Google's own runtime
-they run in the memory of a 2B or 4B model although they have more parameters. The
-llama.cpp in Termux knows the `gemma3n` architecture (text input; audio and image input are *to verify*), but loads all the
-weights, so the files above need their full size in RAM. Whether they beat Qwen3 4B on
-your phone is *to verify*.
+**Gemma 4 E2B and E4B.** Google built these for phones and laptops, and they are good at
+following instructions and calling tools for their size. There are two ways to run them:
+
+- **llama.cpp (this page).** Unsloth's GGUF files (`unsloth/gemma-4-E2B-it-GGUF`,
+  `unsloth/gemma-4-E4B-it-GGUF`). llama.cpp loads all the weights, so a file needs its full
+  size in RAM. A Termux `llama-cpp` package older than Gemma 4 can't load them: run
+  `pkg upgrade` first (*to verify* on your phone).
+- **Google's mobile build (LiteRT-LM).** The "mobile-optimized" files
+  (`litert-community/gemma-4-E2B-it-litert-lm`, 2.0-2.6 GB) use 2-bit layers, a smaller KV
+  cache and the phone's GPU. Google measured E2B on a Galaxy S26 Ultra at 47 tokens a
+  second on the CPU and a first word in 1.8 s; E4B at 18 a second. They run on Google's
+  LiteRT-LM runtime, not llama.cpp, so they fit "v2" below (the model inside the Omi app),
+  not Termux.
+
+The older Gemma 3n E2B/E4B work in llama.cpp too; Gemma 4 replaces them.
+
+**Why the phone model has no tools.** A phone-sized model gets lost in a long prompt and a
+long tool list, and every token of prompt costs reading time on a phone CPU. So Omi gives
+it a short prompt, no tools, and at most about 2,500 tokens of chat and conversation notes
+(`app/lib/services/phone_llm/phone_llm_context.dart`). Memories, tasks and anything that
+needs a tool stay on your server. FAITH does the same for its small models
+([F.A.I.T.H docs/lean.md](https://github.com/Wizard815/F.A.I.T.H/blob/main/docs/lean.md)).
 
 **Speed (estimates, to verify on your phone).** On a recent Snapdragon 8-series CPU,
 a 3-4B Q4 model writes about 8-15 tokens/s. A 1.7B model writes about twice that.
@@ -116,6 +134,10 @@ mkdir -p ~/models && cd ~/models
 curl -L -o Qwen3-4B-Q4_K_M.gguf \
   https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
 
+# Google's phone model, if you prefer Gemma (5.0 GB; E2B is 3.1 GB)
+curl -L -o gemma-4-E4B-it-Q4_K_M.gguf \
+  https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf
+
 # Fast pick (1.1 GB)
 curl -L -o Qwen3-1.7B-Q4_K_M.gguf \
   https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf
@@ -135,6 +157,7 @@ Other models from the table, same pattern (`https://huggingface.co/<repo>/resolv
 | Llama 3.2 1B / 3B | `bartowski/Llama-3.2-1B-Instruct-GGUF`, `bartowski/Llama-3.2-3B-Instruct-GGUF` | `Llama-3.2-1B-Instruct-Q4_K_M.gguf`, `Llama-3.2-3B-Instruct-Q4_K_M.gguf` |
 | SmolLM3 3B | `ggml-org/SmolLM3-3B-GGUF` | `SmolLM3-Q4_K_M.gguf` |
 | Phi-4-mini | `bartowski/microsoft_Phi-4-mini-instruct-GGUF` | `microsoft_Phi-4-mini-instruct-Q4_K_M.gguf` |
+| Gemma 4 E2B / E4B | `unsloth/gemma-4-E2B-it-GGUF`, `unsloth/gemma-4-E4B-it-GGUF` | `gemma-4-E2B-it-Q4_K_M.gguf`, `gemma-4-E4B-it-Q4_K_M.gguf` |
 | Gemma 3n E2B / E4B | `unsloth/gemma-3n-E2B-it-GGUF`, `unsloth/gemma-3n-E4B-it-GGUF` | `gemma-3n-E2B-it-Q4_K_M.gguf`, `gemma-3n-E4B-it-Q4_K_M.gguf` |
 
 Llama and Gemma models may ask you to accept their licence on Hugging Face first. If a
@@ -157,7 +180,7 @@ Save this as `~/bin/omi-phone-ai.sh`:
 ```sh
 #!/data/data/com.termux/files/usr/bin/sh
 # Starts the phone's chat model (8081) and Whisper (8080) for Omi.
-MODEL="$HOME/models/Qwen3-4B-Q4_K_M.gguf"   # or Qwen3-1.7B-Q4_K_M.gguf
+MODEL="$HOME/models/Qwen3-4B-Q4_K_M.gguf"   # or gemma-4-E4B-it-Q4_K_M.gguf, Qwen3-1.7B-Q4_K_M.gguf
 THREADS=4                                   # your phone's fast cores; see step 7
 mkdir -p "$HOME/logs"
 termux-wake-lock
