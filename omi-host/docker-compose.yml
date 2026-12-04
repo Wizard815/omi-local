@@ -30,8 +30,15 @@ services:
       # Local only (egress-guard/sitecustomize.py): block | log | off, and what to let out on purpose.
       OMI_EGRESS_GUARD: ${OMI_EGRESS_GUARD:-block}
       OMI_EGRESS_ALLOW: ${OMI_EGRESS_ALLOW:-}
-      # Point Omi at the merge proxy — it auto-discovers models from ALL backends
-      OPENAI_BASE_URL: http://omi-proxy:4000/v1
+      # The merge proxy runs inside this container (entrypoint.sh) and becomes
+      # OPENAI_BASE_URL; it auto-discovers models from every UPSTREAMS backend.
+      # Every model call goes through Argos on ai_net, so it shows up in Argos'
+      # metrics and captures. The tag stays "llama" so saved picks keep working.
+      OMI_MERGE_PROXY: inside
+      UPSTREAMS: ${UPSTREAMS:-{"llama":"http://${LLAMA_HOST:-argos}:${LLAMA_PORT:-8080}/v1"}}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      MODEL_ALLOW: ${MODEL_ALLOW:-}
+      MODEL_CACHE_TTL: "60"
       OPENAI_API_KEY: ${OPENAI_API_KEY:-local}
       # Default models — overridden at runtime by the dashboard model picker (Redis).
       # These must match tagged names from the merge proxy: llama/gemma-4-12b, or/openai/gpt-4o, etc.
@@ -230,49 +237,6 @@ services:
       omi-audio:
         condition: service_started
         required: false
-      omi-proxy:
-        condition: service_started
-    logging:
-      driver: json-file
-      options: { max-size: "20m", max-file: "3" }
-
-  # ── Merge proxy — auto-discovers models from all configured backends ──
-  # Every backend in UPSTREAMS gets queried for /v1/models on startup.
-  # Set MODEL_ALLOW to curate which models appear (empty = show all).
-  #
-  # Examples:
-  #   MODEL_ALLOW=gemma-4-12b,qwen3-8b                    (llama.cpp only)
-  #   MODEL_ALLOW=gemma-4-12b,gpt-4*,claude-sonnet*,gemini*  (llama + OpenRouter)
-  #
-  # Add/remove models in llama.cpp or OpenRouter — the proxy picks them up.
-  # MODEL_ALLOW keeps the dashboard dropdown clean.
-  omi-proxy:
-    image: omi-proxy:latest
-    build:
-      context: .
-      dockerfile: Dockerfile.proxy
-    container_name: omi-proxy
-    restart: unless-stopped
-    environment:
-      # Every model call goes through Argos (the homelab model hub on the
-      # shared ai_net network), so it shows up in Argos' metrics and captures.
-      # The tag stays "llama" so model picks saved as llama/<model> keep working.
-      UPSTREAMS: ${UPSTREAMS:-{"llama":"http://${LLAMA_HOST:-argos}:${LLAMA_PORT:-8080}/v1"}}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-local}
-      MODEL_ALLOW: ${MODEL_ALLOW:-}
-      MODEL_CACHE_TTL: "60"
-      MERGE_PORT: "4000"
-      OMI_EGRESS_GUARD: ${OMI_EGRESS_GUARD:-block}
-      OMI_EGRESS_ALLOW: ${OMI_EGRESS_ALLOW:-}
-      # Shared Redis — allowlist syncs between dashboard and proxy. Redis runs
-      # inside omi-local (entrypoint.sh, 0.0.0.0:6380, not published to the
-      # host) — there is no separate "redis" service in this stack, so the old
-      # default hostname never resolved and the dashboard allowlist silently
-      # never reached the proxy.
-      REDIS_DB_HOST: ${REDIS_DB_HOST:-omi-local}
-      REDIS_DB_PORT: ${REDIS_DB_PORT:-6380}
-      REDIS_DB_PASSWORD: ${REDIS_DB_PASSWORD:-}
     networks:
       - default
       # Reaches Argos by name (http://argos:8080). Create it once with

@@ -1,6 +1,6 @@
 # Local only: how the stack is kept off the internet
 
-The whole Omi stack (phone app, `omi-local`, `omi-proxy`, `omi-audio`) runs on the LAN.
+The whole Omi stack (phone app, `omi-local` with its merge proxy inside, `omi-audio`) runs on the LAN.
 Two layers make sure nothing calls the cloud while it runs. Both are on by default.
 
 | Layer | What it stops | Where |

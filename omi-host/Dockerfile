@@ -46,6 +46,7 @@ COPY firebase.json firestore.rules firestore.indexes.json ./
 
 COPY omi-host/entrypoint.sh /entrypoint.sh
 COPY omi-host/local_llm_adapter.py /app/omi-host/local_llm_adapter.py
+COPY omi-host/merge_proxy.py /app/omi-host/merge_proxy.py
 COPY omi-host/audio-env.sh /app/omi-host/audio-env.sh
 COPY omi-host/auth-env.sh /app/omi-host/auth-env.sh
 COPY omi-host/encryption-env.sh /app/omi-host/encryption-env.sh

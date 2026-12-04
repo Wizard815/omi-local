@@ -1020,7 +1020,8 @@ async def models_allow_set(req: ModelAllowRequest):
     # Notify the merge proxy to flush its model cache
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            await client.post("http://omi-proxy:4000/allowlist/reload")
+            proxy = os.environ.get("OMI_MERGE_PROXY_URL", "http://omi-proxy:4000").rstrip("/")
+            await client.post(f"{proxy}/allowlist/reload")
     except Exception:
         pass  # best-effort — proxy picks up the new allowlist on next cache expiry
 
