@@ -75,7 +75,7 @@ the audit behind it: [`omi-host/NETWORK.md`](omi-host/NETWORK.md).
 
 ### AI options (set when starting the host stack)
 
-**Default: Argos.** The merge proxy (`omi-proxy`) sends every model call to Argos, the homelab
+**Default: Argos.** The merge proxy (inside `omi-local` since 2026-12; it was the `omi-proxy` container) sends every model call to Argos, the homelab
 model hub, at `http://argos:8080/v1` on the shared `ai_net` Docker network (the run script
 creates the network if it is missing). Argos then shows each call in its metrics and captures.
 Set `LLAMA_HOST`/`LLAMA_PORT` to use another server, and `OPENAI_API_KEY` to an Argos key if

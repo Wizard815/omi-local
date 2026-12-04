@@ -206,6 +206,25 @@ export OMI_LOCAL_SCHEDULER="${OMI_LOCAL_SCHEDULER:-1}"
 export OMI_SELF_HOSTED=1
 export PORT=8000 PYTHONUNBUFFERED=1
 
+# ---- Merge proxy, inside this container ----
+# OMI_MERGE_PROXY=inside (the compose default) runs merge_proxy.py here instead
+# of a separate omi-proxy container: one model list from every UPSTREAMS
+# backend (Argos by default), on port 4100 (4000 is the emulator UI); like the
+# llm-adapter, other containers on its networks reach it as omi-local:4100.
+# It is started again if it stops.
+if [ "${OMI_MERGE_PROXY:-}" = "inside" ]; then
+  MERGE_PORT="${MERGE_PORT:-4100}"
+  ( export MERGE_PORT REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT=6380
+    cd /app/omi-host && while true; do
+      uvicorn merge_proxy:app --host 0.0.0.0 --port "$MERGE_PORT" >> "$STATE/logs/merge-proxy.log" 2>&1
+      echo "merge proxy stopped; starting it again in 5 s" >> "$STATE/logs/merge-proxy.log"; sleep 5
+    done ) &
+  MERGE_PROXY_PID=$!
+  export OPENAI_BASE_URL="http://127.0.0.1:${MERGE_PORT}/v1"
+  export OMI_MERGE_PROXY_URL="http://127.0.0.1:${MERGE_PORT}"
+  echo "merge proxy: pid $MERGE_PROXY_PID (OpenAI API on :${MERGE_PORT})"
+fi
+
 # Optional: route chat/LLM calls to a local OpenAI-compatible server
 # (e.g. llama.cpp --port 8081 on the MI50s). Model names (gpt-5.6-luna, gpt-5-nano)
 # can be aliased with llama.cpp's --alias / -cv options or an OpenAI-compatible proxy.

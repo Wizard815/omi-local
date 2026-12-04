@@ -374,7 +374,7 @@ class Checks:
         audio = env("OMI_AUDIO_URL")
         self.audio = env_url("OMI_HEALTH_AUDIO_URL", "off" if audio == "off" else (audio or "http://omi-audio:8790"))
         self.audio_max_in_flight = env_float("OMI_HEALTH_AUDIO_MAX_IN_FLIGHT", 4)
-        self.llm = env_url("OMI_HEALTH_LLM_URL", "http://omi-proxy:4000")
+        self.llm = env_url("OMI_HEALTH_LLM_URL", "http://omi-local:4100")
         self.llm_slow_ms = env_float("OMI_HEALTH_LLM_SLOW_MS", 5000)
         self.adapter = env_url("OMI_HEALTH_LLM_ADAPTER_URL", "http://omi-local:8788")
         hermes = env_url("OMI_HEALTH_HERMES_URL", env("HERMES_API_URL", "off"))
