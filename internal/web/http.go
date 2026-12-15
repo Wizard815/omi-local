@@ -798,7 +798,10 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Authentik != "" {
-		s.DB.SetAuthentik(ctx, p.ID, in.Authentik)
+		if err := s.DB.SetAuthentik(ctx, p.ID, in.Authentik); err != nil {
+			fail(w, 400, "Added "+p.Name+", but Authentik: "+err.Error())
+			return
+		}
 	}
 	writeJSON(w, 200, map[string]any{"person": p})
 }
@@ -824,7 +827,10 @@ func (s *Server) editPerson(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Authentik != nil {
-		s.DB.SetAuthentik(ctx, p.ID, *in.Authentik)
+		if err := s.DB.SetAuthentik(ctx, p.ID, *in.Authentik); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

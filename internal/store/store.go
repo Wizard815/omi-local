@@ -282,7 +282,15 @@ func (d *DB) SetPrefs(ctx context.Context, id int64, js string) error {
 }
 
 func (d *DB) SetAuthentik(ctx context.Context, id int64, user string) error {
-	_, err := d.ExecContext(ctx, `UPDATE people SET authentik=? WHERE id=?`, strings.TrimSpace(user), id)
+	user = strings.TrimSpace(user)
+	if user != "" {
+		var n int
+		d.QueryRowContext(ctx, `SELECT count(*) FROM people WHERE authentik=? COLLATE NOCASE AND id<>?`, user, id).Scan(&n)
+		if n > 0 {
+			return errors.New("another person already has that Authentik username")
+		}
+	}
+	_, err := d.ExecContext(ctx, `UPDATE people SET authentik=? WHERE id=?`, user, id)
 	return err
 }
 

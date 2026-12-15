@@ -283,7 +283,7 @@ async function admin(){
     M().innerHTML=`<h2>House</h2><p class="sub">People who wear a pendant, and how Omi reaches the rest of the house.</p>
      <div class="card row"><label class="check" style="margin:0"><input type="checkbox" role="switch" id="mcs" ${mc.on?"checked":""} ${mc.forced_off?"disabled":""}> Model calls ${mc.on?"on":"off"}</label>
       ${mc.forced_off?`<span class="badge bad">forced off by OMI_MODEL_CALLS=off</span>`:""}</div>
-     <h3>People</h3><table><tbody>${p.people.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.role}</td><td>${x.authentik?"Authentik: "+esc(x.authentik):""}</td><td>${links(x.name)}</td>
+     <h3>People</h3><table><tbody>${p.people.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.role}</td><td><form class="row" data-ak="${x.id}" style="gap:6px;margin:0"><input type="text" value="${esc(x.authentik||"")}" placeholder="Authentik username" aria-label="Authentik username for ${esc(x.name)}" style="max-width:180px"><button class="btn small">${x.authentik?"Save":"Link"}</button></form></td><td>${links(x.name)}</td>
       <td><button class="btn small" data-pair="${x.id}">Pairing code</button></td></tr>`).join("")}</tbody></table><div id="pairout" aria-live="polite"></div>
      <form id="ap" class="card" style="margin-top:12px"><h3 style="margin-top:0">Add a person</h3><label>Name<input type="text" id="an" required></label>
       <label>Authentik username (optional)<input type="text" id="aa"></label><label>Password (optional with Authentik)<input type="password" id="apw" autocomplete="new-password"></label>
@@ -303,6 +303,8 @@ async function admin(){
     $("#mcs").onchange=async e=>{await api("PUT","/api/model-calls",{on:e.target.checked});toast("Model calls "+(e.target.checked?"on":"off"));admin()};
     M().querySelectorAll("[data-pair]").forEach(b=>b.onclick=async()=>{const r=await api("POST","/api/pair-code",{person:+b.dataset.pair});
       $("#pairout").innerHTML=`<p>Code for that person's phone: <span class="code">${esc(r.code)}</span> (10 minutes)</p>`});
+    M().querySelectorAll("[data-ak]").forEach(f=>f.onsubmit=async ev=>{ev.preventDefault();
+      try{const v=f.querySelector("input").value.trim();await api("PUT","/api/people/"+f.dataset.ak,{authentik:v});toast(v?"Linked to Authentik user "+v:"Authentik link removed");admin()}catch(e){toast(e.message)}});
     $("#ap").onsubmit=async ev=>{ev.preventDefault();try{await api("POST","/api/people",{name:$("#an").value,authentik:$("#aa").value,password:$("#apw").value});toast("Added");admin()}catch(e){toast(e.message)}};
   }catch(e){fail(e)}
 }

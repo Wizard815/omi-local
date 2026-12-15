@@ -244,6 +244,21 @@ func TestHTTP_AuthentikGate(t *testing.T) {
 	if me.Person.Name != "Kid" || me.Person.Role != "member" {
 		t.Fatalf("gate person %+v", me)
 	}
+	// the admin links an existing person on the House page
+	wiz := r.client("Wizard", "wizard-password-1")
+	if c := gate("gate-secret", "wizard815"); c != 401 {
+		t.Fatalf("not linked yet: %d", c)
+	}
+	if res := r.do(wiz, "PUT", fmt.Sprintf("/api/people/%d", r.Wiz.ID), map[string]string{"authentik": "wizard815"}, nil); res.StatusCode != 200 {
+		t.Fatalf("link: %d", res.StatusCode)
+	}
+	read(r.do(nil, "GET", "/api/me", nil, map[string]string{"X-Authentik-Gate": "gate-secret", "X-Authentik-Username": "wizard815"}), &me)
+	if me.Person.Name != "Wizard" {
+		t.Fatalf("linked person %+v", me)
+	}
+	if res := r.do(wiz, "PUT", fmt.Sprintf("/api/people/%d", r.Kid.ID), map[string]string{"authentik": "WIZARD815"}, nil); res.StatusCode != 400 {
+		t.Fatalf("two people got one Authentik user: %d", res.StatusCode)
+	}
 }
 
 func TestHTTP_MCPReadsOnePerson(t *testing.T) {

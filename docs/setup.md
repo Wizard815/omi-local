@@ -33,8 +33,10 @@ need it through the tunnel or reverse proxy with HTTPS; set
 
 If the page sits behind Authentik, have the proxy send
 `X-Authentik-Gate: <OMI_AUTHENTIK_GATE_SECRET>` and `X-Authentik-Username`.
-The person must already exist in Omi (same name, or the Authentik name set
-on the House page). Without the secret those headers are ignored.
+The person must already exist in Omi with that Authentik username: type it
+in the person's row on the House page and press Link (or when adding them).
+One Authentik user links to one person. Without the secret those headers are
+ignored.
 
 ## 3. People and phones
 
