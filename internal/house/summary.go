@@ -18,9 +18,9 @@ const summaryPrompt = `You read a transcript of a conversation picked up by a we
 Write JSON only, in this shape:
 {"title": "...", "summary": "...", "action_items": [{"text": "...", "due": ""}], "memories": ["..."], "events": [{"title": "...", "date": "YYYY-MM-DD", "time": "HH:MM", "minutes": 0}]}
 - title: up to 8 words.
-- summary: 2 to 5 plain sentences about what was said and decided.
+- summary: 2 to 5 plain sentences about what was said and decided. When the wearer's label is given, write about what the wearer took part in. Other people's talk the wearer only overheard gets one line with no names, places or personal details ("People nearby talked about their own plans").
 - action_items: things the wearer said they or someone would do. "due" is a date or time only when one was said, else "".
-- memories: lasting facts about the wearer's life worth remembering later (people, plans, likes). Not small talk.
+- memories: lasting facts about the wearer's life worth remembering later (people, plans, likes). Not small talk. Never other people's facts about themselves ("my brother", "I'm allergic") as the wearer's.
 - events: appointments and plans with a day that was said ("dentist Thursday at 3", "game at six thirty"). Work out the date from the day the conversation happened (given first). time is 24-hour HH:MM, or "" when no time was said. minutes is how long, 0 when not said. Only plans the wearer is part of.
 - Lines may start with a speaker label like "Voice 2:"; use it to tell who said what. When the wearer's label is given, memories, action items and events come only from what the wearer said or agreed to; facts about other people are never memories about the wearer.
 - Use [] when there are none. Don't invent anything that isn't in the transcript.

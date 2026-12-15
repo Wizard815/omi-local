@@ -104,6 +104,11 @@ func (c *Client) Complete(ctx context.Context, msgs []Msg, jsonOut bool, maxToke
 	if jsonOut {
 		req["response_format"] = map[string]string{"type": "json_object"}
 	}
+	// Summaries and answers don't need a reasoning block, and a thinking
+	// model would spend max_tokens on it and send nothing. llama.cpp (Argos)
+	// reads chat_template_kwargs; OpenRouter-style servers read reasoning.
+	req["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
+	req["reasoning"] = map[string]any{"enabled": false}
 	body, _ := json.Marshal(req)
 	var out struct {
 		Choices []struct {
@@ -116,7 +121,26 @@ func (c *Client) Complete(ctx context.Context, msgs []Msg, jsonOut bool, maxToke
 	if len(out.Choices) == 0 {
 		return "", errors.New("Argos sent no answer")
 	}
-	return strings.TrimSpace(out.Choices[0].Message.Content), nil
+	ans := strings.TrimSpace(stripThink(out.Choices[0].Message.Content))
+	if ans == "" {
+		return "", errors.New("the model sent an empty answer (a thinking model that ran out of tokens?)")
+	}
+	return ans, nil
+}
+
+// stripThink drops a <think>…</think> block some models put in the answer.
+func stripThink(s string) string {
+	for {
+		i := strings.Index(s, "<think>")
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], "</think>")
+		if j < 0 {
+			return s[:i]
+		}
+		s = s[:i] + s[i+j+len("</think>"):]
+	}
 }
 
 // Embeddings returns one vector per text. Without an embed model it returns nil.

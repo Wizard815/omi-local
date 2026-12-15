@@ -17,7 +17,7 @@ Read [docs/design.md](docs/design.md) first.
 | `internal/tags` | the house tag syntax, same as Radio Tower and FAITH |
 | `internal/web` | routes, login, keys, pairing, `/mcp`, the page |
 | `internal/fakes` | fake pendant, fake Argos, recorder for house links |
-| `demo/` | `go run ./demo` |
+| `demo/` | `go run ./demo`; `demo/eval`: summaries, plans, Only mine, an injection, the day summary and asks against a real chat model (`EVAL_MODEL_URL=… go run ./demo/eval`; OpenRouter through labs' `cmd/meter`). Run it after prompt changes. |
 | `android/` | the phone app; `core` is plain Kotlin with tests, `app` is Compose |
 | `omi/` | stock firmware and hardware, MIT. Don't change it here. |
 
