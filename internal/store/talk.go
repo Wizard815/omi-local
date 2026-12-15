@@ -104,15 +104,16 @@ type Conversation struct {
 	Tags    string    `json:"-"`
 	Why     string    `json:"why,omitempty"`
 	Vec     []float32 `json:"-"`
-	Mark    int64     `json:"mark,omitempty"` // marked with a tap: kept out of the day summary
+	Mark    int64     `json:"mark,omitempty"`    // marked with a tap: kept out of the day summary
+	Ignored int       `json:"ignored,omitempty"` // 1 = "not about me", 2 = set aside by Only mine
 }
 
-const convCols = `id, person, start, end, touched, status, title, summary, tags, why, vec, mark`
+const convCols = `id, person, start, end, touched, status, title, summary, tags, why, vec, mark, ignored`
 
 func scanConv(r interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var vec []byte
-	err := r.Scan(&c.ID, &c.Person, &c.Start, &c.End, &c.Touched, &c.Status, &c.Title, &c.Summary, &c.Tags, &c.Why, &vec, &c.Mark)
+	err := r.Scan(&c.ID, &c.Person, &c.Start, &c.End, &c.Touched, &c.Status, &c.Title, &c.Summary, &c.Tags, &c.Why, &vec, &c.Mark, &c.Ignored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -312,6 +313,7 @@ type Segment struct {
 	Text         string `json:"text"`
 	Audio        string `json:"-"`
 	Voice        int64  `json:"voice,omitempty"`
+	Hidden       bool   `json:"hidden,omitempty"` // left out of summaries and search
 }
 
 func (d *DB) Segments(ctx context.Context, conv int64) ([]Segment, error) {
@@ -329,7 +331,7 @@ func (d *DB) Between(ctx context.Context, person, from, to int64) ([]Segment, er
 }
 
 func (d *DB) segs(ctx context.Context, where string, args ...any) ([]Segment, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id, conversation, person, device, start, end, text, audio, voice FROM segments `+where, args...)
+	rows, err := d.QueryContext(ctx, `SELECT id, conversation, person, device, start, end, text, audio, voice, hidden FROM segments `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +339,7 @@ func (d *DB) segs(ctx context.Context, where string, args ...any) ([]Segment, er
 	var out []Segment
 	for rows.Next() {
 		var s Segment
-		if err := rows.Scan(&s.ID, &s.Conversation, &s.Person, &s.Device, &s.Start, &s.End, &s.Text, &s.Audio, &s.Voice); err != nil {
+		if err := rows.Scan(&s.ID, &s.Conversation, &s.Person, &s.Device, &s.Start, &s.End, &s.Text, &s.Audio, &s.Voice, &s.Hidden); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -371,7 +373,7 @@ func (d *DB) SearchWords(ctx context.Context, person int64, q string, limit int)
 	}
 	rows, err := d.QueryContext(ctx, `SELECT s.conversation, c.title, s.start, s.text, bm25(segments_fts)
 FROM segments_fts JOIN segments s ON s.id=segments_fts.rowid JOIN conversations c ON c.id=s.conversation
-WHERE segments_fts MATCH ? AND s.person=? ORDER BY bm25(segments_fts) LIMIT ?`, q, person, limit)
+WHERE segments_fts MATCH ? AND s.person=? AND s.hidden=0 AND c.ignored=0 ORDER BY bm25(segments_fts) LIMIT ?`, q, person, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +406,7 @@ func ftsQuery(q string) string {
 
 // Vectors lists a person's summarized conversations with embeddings.
 func (d *DB) Vectors(ctx context.Context, person int64) ([]Conversation, error) {
-	return d.convs(ctx, `WHERE person=? AND vec IS NOT NULL`, person)
+	return d.convs(ctx, `WHERE person=? AND vec IS NOT NULL AND ignored=0`, person)
 }
 
 // ---- memories, actions, moments ----
@@ -715,4 +717,9 @@ func Cosine(a, b []float32) float64 {
 		return 0
 	}
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+// LastAsk is the person's newest ask.
+func (d *DB) LastAsk(ctx context.Context, person int64) (Ask, error) {
+	return d.ask(ctx, `WHERE person=? ORDER BY id DESC LIMIT 1`, person)
 }

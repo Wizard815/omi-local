@@ -221,6 +221,16 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 		return err
 	case "mm":
 		return l.dm(ctx, l.token("MATTERMOST_USER", person.Name), o.Body)
+	case "calupd":
+		// a plan fixed in Omi after it went out: ALLGlance takes a new title
+		// and day (not a new time) for an item where it lives
+		e, err := db.Event(ctx, actionID, personID)
+		src, id, ok := strings.Cut(e.Ref, ":")
+		if err != nil || !ok || src != "dayglance" || id == "" {
+			return nil
+		}
+		body, _ := json.Marshal(map[string]any{"title": e.Title, "due_date": e.Date})
+		return l.send2(ctx, "PATCH", l.agURL("/tasks/"+src+"/"+id), l.token("ALLGLANCE", person.Name), body, nil)
 	case "agdone":
 		// a to-do finished in Omi: tick it off where it lives in ALLGlance
 		a, err := db.Action(ctx, actionID, personID)

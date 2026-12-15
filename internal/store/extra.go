@@ -37,9 +37,9 @@ func scanEvent(sc interface{ Scan(...any) error }) (Event, error) {
 	return e, err
 }
 
-// Events lists a person's heard events between two dates (inclusive), not dismissed.
+// Events lists a person's heard events between two dates (inclusive), not dismissed or cancelled.
 func (d *DB) Events(ctx context.Context, person int64, from, to string) ([]Event, error) {
-	rows, err := d.QueryContext(ctx, `SELECT `+eventCols+` FROM events WHERE person=? AND date>=? AND date<=? AND status<>'dismissed' ORDER BY date, time`, person, from, to)
+	rows, err := d.QueryContext(ctx, `SELECT `+eventCols+` FROM events WHERE person=? AND date>=? AND date<=? AND status NOT IN ('dismissed','cancelled') ORDER BY date, time`, person, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ ON CONFLICT(person, date) DO UPDATE SET title=excluded.title, summary=excluded.s
 func (d *DB) DayChanged(ctx context.Context, person, from, to int64) (int64, int, error) {
 	var newest sql.NullInt64
 	var n int
-	err := d.QueryRowContext(ctx, `SELECT MAX(touched), COUNT(*) FROM conversations WHERE person=? AND start>=? AND start<? AND status='done' AND mark=0`,
+	err := d.QueryRowContext(ctx, `SELECT MAX(touched), COUNT(*) FROM conversations WHERE person=? AND start>=? AND start<? AND status='done' AND mark=0 AND ignored=0`,
 		person, from, to).Scan(&newest, &n)
 	return newest.Int64, n, err
 }
@@ -208,4 +208,39 @@ func (d *DB) Queue(ctx context.Context) Queue {
 	q.Outbox = d.OutboxCounts(ctx)
 	d.QueryRowContext(ctx, `SELECT last_error FROM outbox WHERE last_error<>'' ORDER BY id DESC LIMIT 1`).Scan(&q.OutError)
 	return q
+}
+
+// ---- ignoring and editing ----
+
+// SetIgnored marks a conversation "not about me" (1), set aside (2) or not (0).
+func (d *DB) SetIgnored(ctx context.Context, id, person int64, v int) error {
+	r, err := d.ExecContext(ctx, `UPDATE conversations SET ignored=? WHERE id=? AND person=?`, v, id, person)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// EditSegment changes a piece's text or leaves it out, and sends its
+// conversation back to be summed up again. It returns the conversation.
+func (d *DB) EditSegment(ctx context.Context, id, person int64, text *string, hidden *bool) (int64, error) {
+	var conv int64
+	if err := d.QueryRowContext(ctx, `SELECT conversation FROM segments WHERE id=? AND person=?`, id, person).Scan(&conv); err != nil {
+		return 0, ErrNotFound
+	}
+	if text != nil {
+		if _, err := d.ExecContext(ctx, `UPDATE segments SET text=? WHERE id=?`, *text, id); err != nil {
+			return 0, err
+		}
+	}
+	if hidden != nil {
+		if _, err := d.ExecContext(ctx, `UPDATE segments SET hidden=? WHERE id=?`, *hidden, id); err != nil {
+			return 0, err
+		}
+	}
+	_, err := d.ExecContext(ctx, `UPDATE conversations SET status='closed', touched=? WHERE id=? AND status IN ('done','failed')`, now(), conv)
+	return conv, err
 }

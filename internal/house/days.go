@@ -85,7 +85,7 @@ func (h *House) WriteDay(ctx context.Context, person int64, day time.Time) (stor
 	}
 	var done []store.Conversation
 	for _, c := range convs {
-		if c.Status == "done" && c.Mark == 0 && c.Title != "Short talk" && c.Title != NearbyTitle {
+		if c.Status == "done" && c.Mark == 0 && c.Title != "Short talk" && c.Ignored == 0 {
 			done = append(done, c)
 		}
 	}

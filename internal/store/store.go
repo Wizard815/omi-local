@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   tags TEXT NOT NULL DEFAULT '[]',
   why TEXT NOT NULL DEFAULT '',
   vec BLOB,
-  mark INTEGER NOT NULL DEFAULT 0 -- marks.id: a conversation the wearer marked with a tap
+  mark INTEGER NOT NULL DEFAULT 0, -- marks.id: a conversation the wearer marked with a tap
+  ignored INTEGER NOT NULL DEFAULT 0 -- 1 = the person said "not about me", 2 = set aside by Only mine
 );
 CREATE TABLE IF NOT EXISTS marks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +84,8 @@ CREATE TABLE IF NOT EXISTS segments (
   text TEXT NOT NULL,
   audio TEXT NOT NULL DEFAULT '',
   pending INTEGER NOT NULL DEFAULT 0, -- 1 = Argos couldn't write it down yet; retried
-  voice INTEGER NOT NULL DEFAULT 0    -- voices.id, 0 = not known
+  voice INTEGER NOT NULL DEFAULT 0,   -- voices.id, 0 = not known
+  hidden INTEGER NOT NULL DEFAULT 0   -- 1 = the person left this piece out
 );
 CREATE INDEX IF NOT EXISTS seg_conv ON segments(conversation, start);
 CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='id');

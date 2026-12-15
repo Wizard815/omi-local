@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -26,6 +27,8 @@ func (s *Server) moreRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/voices/train", s.device(s.trainVoice))
 	m.HandleFunc("POST /api/conversations/{id}/keep", s.page(s.keepConv))
 	m.HandleFunc("POST /api/v1/ask", s.device(s.phoneAsk))
+	m.HandleFunc("POST /api/conversations/{id}/ignore", s.page(s.ignoreConv))
+	m.HandleFunc("PUT /api/segments/{id}", s.page(s.editSegment))
 	m.HandleFunc("POST /api/mark", s.page(s.mark))
 
 	m.HandleFunc("GET /api/v1/glance", s.device(s.glance))
@@ -130,6 +133,11 @@ func (s *Server) setEvent(w http.ResponseWriter, r *http.Request) {
 			e.Status = in.Do
 		}
 		s.DB.SetEvent(ctx, e)
+		if in.Do == "" && e.Status == "added" && strings.HasPrefix(e.Ref, "dayglance:") {
+			// already on the calendar: send the new title and day there too
+			s.DB.Enqueue(ctx, fmt.Sprintf("calupd:%d:%d", p.ID, e.ID), "{}")
+			go s.H.Links.Flush(context.WithoutCancel(ctx), s.DB)
+		}
 	default:
 		fail(w, 400, "do is add, dismissed or new")
 		return
@@ -418,4 +426,47 @@ func (s *Server) phoneAsk(w http.ResponseWriter, r *http.Request) {
 	a.Answer, a.Via, a.Status = ans, via, "answered"
 	s.DB.UpdateAsk(ctx, a)
 	writeJSON(w, 200, map[string]any{"id": id, "question": q, "answer": ans, "via": via})
+}
+
+// ignoreConv: {"ignore": true} sets a conversation aside as not about the
+// person (no memories, to-dos, plans, search, asks or day summary);
+// false brings it back.
+func (s *Server) ignoreConv(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Ignore bool }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := s.H.Ignore(r.Context(), person(r).ID, idOf(r), in.Ignore); err != nil {
+		fail(w, 404, "No such conversation")
+		return
+	}
+	go s.H.Tick(context.WithoutCancel(r.Context()), time.Now())
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// editSegment: {"text": "..."} fixes what was written down; {"hidden": true}
+// leaves the piece out. The conversation is summed up again.
+func (s *Server) editSegment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text   *string `json:"text"`
+		Hidden *bool   `json:"hidden"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Text != nil {
+		t := strings.TrimSpace(*in.Text)
+		if t == "" || len(t) > 4000 {
+			fail(w, 400, "The text is 1 to 4000 characters. To drop a piece, hide it")
+			return
+		}
+		in.Text = &t
+	}
+	conv, err := s.DB.EditSegment(r.Context(), idOf(r), person(r).ID, in.Text, in.Hidden)
+	if err != nil {
+		fail(w, 404, "No such piece")
+		return
+	}
+	go s.H.Tick(context.WithoutCancel(r.Context()), time.Now())
+	writeJSON(w, 200, map[string]any{"conversation": conv})
 }

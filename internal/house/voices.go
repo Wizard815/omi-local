@@ -114,13 +114,32 @@ func (h *House) wearer(ctx context.Context, person int64, segs []store.Segment) 
 	return name, heard, labeled
 }
 
-// setAside saves a short plain summary of talk the wearer wasn't part of,
-// with no memories, to-dos, plans, wiki page or Overseer copy.
-func (h *House) setAside(ctx context.Context, c store.Conversation, segs []store.Segment, asOf int64) error {
+// IgnoredTitle marks a conversation the person said isn't about them.
+const IgnoredTitle = "Not about me"
+
+// setAside saves a short plain note for talk that isn't the wearer's, with
+// no memories, to-dos, plans, wiki page, Overseer copy, search or day summary.
+func (h *House) setAside(ctx context.Context, c store.Conversation, asOf int64, title, note string, ignored int) error {
 	h.DB.ClearDerived(ctx, c.ID)
-	_, err := h.DB.Summarized(ctx, c.ID, asOf, NearbyTitle,
-		"Other people talking near you. You didn't speak, so nothing from it was kept as yours.", "[]", nil)
+	h.DB.SetIgnored(ctx, c.ID, c.Person, ignored)
+	_, err := h.DB.Summarized(ctx, c.ID, asOf, title, note, "[]", nil)
 	return err
+}
+
+// Ignore sets a conversation aside ("not about me") or brings it back; it
+// is summed up again either way.
+func (h *House) Ignore(ctx context.Context, person, conv int64, on bool) error {
+	v := 0
+	if on {
+		v = 1
+	}
+	if err := h.DB.SetIgnored(ctx, conv, person, v); err != nil {
+		return err
+	}
+	if !on {
+		h.DB.SetSetting(ctx, fmt.Sprintf("keep_%d", conv), "1") // and Only mine leaves it alone
+	}
+	return h.DB.SetStatus(ctx, conv, "closed", "")
 }
 
 // Voice training: for a few minutes after the person presses Train my voice,
@@ -182,6 +201,7 @@ func (h *House) Keep(ctx context.Context, conv int64) error {
 	if err := h.DB.SetSetting(ctx, fmt.Sprintf("keep_%d", conv), "1"); err != nil {
 		return err
 	}
+	h.DB.ExecContext(ctx, `UPDATE conversations SET ignored=0 WHERE id=?`, conv)
 	return h.DB.SetStatus(ctx, conv, "closed", "")
 }
 

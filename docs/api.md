@@ -34,11 +34,16 @@ signed-in person's own.
 - `GET /api/search?q=`, `POST /api/ask` `{"q"}`
 - `GET /api/memories`, `DELETE /api/memories/{id}`
 - `GET /api/calendar?from=YYYY-MM-DD&days=7`: ALLGlance blocks plus plans Omi heard
-- `POST /api/events/{id}` `{"do":"add|dismissed|new","title","date","time","minutes"}`
+- `POST /api/events/{id}` `{"do":"add|dismissed|new","title","date","time","minutes"}`;
+  editing a plan already in ALLGlance sends the new title and day there too
 - `GET /api/allglance/tasks`, `POST /api/allglance/tasks/{source}/{id}` `{"done"}`
 - `POST /api/day/summary` `{"date"}`: write the day summary now
 - `GET /api/voices`, `PUT /api/voices/{id}` `{"name","me"}`, `POST /api/voices/train`
 - `POST /api/conversations/{id}/keep`: "This was me" on a Nearby talk
+- `POST /api/conversations/{id}/ignore` `{"ignore":bool}`: "Not about me" sets it
+  aside (no summary, memories, to-dos, plans, wiki or search); false brings it back
+- `PUT /api/segments/{id}` `{"text"}` or `{"hidden":bool}`: fix or hide one piece;
+  the conversation is summarized again
 - `POST /api/mark`: start or end a marked talk
 - `GET /api/actions`, `POST /api/actions/{id}` `{"do":"add|done|dismissed|new"}`
 - `GET|PUT /api/prefs`

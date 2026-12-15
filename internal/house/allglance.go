@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wizard815/omi-local/internal/store"
@@ -146,4 +147,60 @@ func (h *House) ActionDone(ctx context.Context, p store.Person, a store.Action, 
 		return h.DB.Enqueue(ctx, fmt.Sprintf("agdone:%d:%d", p.ID, a.ID), "{}")
 	}
 	return nil
+}
+
+// allglanceNotes is the person's ALLGlance calendar for the next week and
+// their open tasks (the same data its CalDAV serves), for Ask. It waits at
+// most four seconds; a slow ALLGlance just leaves it out.
+func (h *House) allglanceNotes(ctx context.Context, person int64, now time.Time) string {
+	if h.Links == nil {
+		return ""
+	}
+	p, err := h.DB.Person(ctx, person)
+	if err != nil || !h.Links.Status(p.Name)["allglance"] {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	days := make([][]AGBlock, 7)
+	var tasks []AGTask
+	var wg sync.WaitGroup
+	for i := range days {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			days[i], _ = h.Links.CalendarDay(ctx, p.Name, now.AddDate(0, 0, i).Format("2006-01-02"))
+		}(i)
+	}
+	wg.Add(1)
+	go func() { defer wg.Done(); tasks, _ = h.Links.Tasks(ctx, p.Name) }()
+	wg.Wait()
+	var b strings.Builder
+	for i, d := range days {
+		for _, x := range d {
+			if x.Completed {
+				continue
+			}
+			if b.Len() == 0 {
+				b.WriteString("\nALLGlance calendar (next 7 days):\n")
+			}
+			when := x.StartTime
+			if x.AllDay || when == "" {
+				when = "all day"
+			}
+			fmt.Fprintf(&b, "- %s %s %s\n", now.AddDate(0, 0, i).Format("Mon 2006-01-02"), when, x.Title)
+		}
+	}
+	n := 0
+	for _, t := range tasks {
+		if t.Completed || n == 20 {
+			continue
+		}
+		if n == 0 {
+			b.WriteString("\nALLGlance tasks:\n")
+		}
+		n++
+		fmt.Fprintf(&b, "- %s%s\n", t.Title, map[bool]string{true: " (due " + t.DueDate + ")", false: ""}[t.DueDate != ""])
+	}
+	return b.String()
 }

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,58 @@ func TestHTTP_PhoneAsksWithItsOwnMicOrTyping(t *testing.T) {
 	}
 	if res := r.do(wiz, "POST", "/api/v1/ask", map[string]string{"question": "x"}, nil); res.StatusCode != 401 {
 		t.Fatalf("page session used the phone route: %d", res.StatusCode)
+	}
+}
+
+func TestHTTP_IgnoreHideAndFixPieces(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	wiz := r.client("Wizard", "wizard-password-1")
+	kid := r.client("Kid", "kid-password-123")
+	at := time.Now().Add(-time.Hour).UnixMilli()
+	r.DB.PlaceSegment(ctx, r.Wiz.ID, "p", at, at+2000, "My brother Tom moves to Austin in June, said the man at the next table.", "", false, 120_000)
+	r.DB.PlaceSegment(ctx, r.Wiz.ID, "p", at+3000, at+5000, "I need to call the dentist about Thursday at three tomorrow.", "", false, 120_000)
+	convs, _ := r.DB.Conversations(ctx, r.Wiz.ID, 0, 1<<62, 5)
+	c := convs[0]
+	r.DB.SetStatus(ctx, c.ID, "closed", "")
+	r.S.H.Tick(ctx, time.Now())
+	segs, _ := r.DB.Segments(ctx, c.ID)
+	// someone else can't touch Wizard's pieces
+	if res := r.do(kid, "PUT", fmt.Sprintf("/api/segments/%d", segs[0].ID), map[string]bool{"hidden": true}, nil); res.StatusCode != 404 {
+		t.Fatalf("kid hid Wizard's piece: %d", res.StatusCode)
+	}
+	if res := r.do(wiz, "PUT", fmt.Sprintf("/api/segments/%d", segs[0].ID), map[string]bool{"hidden": true}, nil); res.StatusCode != 200 {
+		t.Fatalf("hide: %d", res.StatusCode)
+	}
+	if hits, _ := r.S.H.Search(ctx, r.Wiz.ID, "Austin", 5); len(hits) != 0 {
+		t.Fatalf("hidden piece still searched: %+v", hits)
+	}
+	fixed := "I need to call the dentist about Thursday at three."
+	r.do(wiz, "PUT", fmt.Sprintf("/api/segments/%d", segs[1].ID), map[string]string{"text": fixed}, nil)
+	r.S.H.Tick(ctx, time.Now())
+	segs, _ = r.DB.Segments(ctx, c.ID)
+	if !segs[0].Hidden || segs[1].Text != fixed {
+		t.Fatalf("pieces %+v", segs)
+	}
+	got, _ := r.DB.Conversation(ctx, c.ID, 0)
+	if got.Status != "done" || strings.Contains(got.Summary, "Austin") {
+		t.Fatalf("summed up again without the hidden piece: %+v", got)
+	}
+	// not about me: nothing kept, nothing searched
+	if res := r.do(wiz, "POST", fmt.Sprintf("/api/conversations/%d/ignore", c.ID), map[string]bool{"ignore": true}, nil); res.StatusCode != 200 {
+		t.Fatalf("ignore: %d", res.StatusCode)
+	}
+	r.S.H.Tick(ctx, time.Now())
+	got, _ = r.DB.Conversation(ctx, c.ID, 0)
+	mems, _ := r.DB.Memories(ctx, r.Wiz.ID, 10)
+	hits, _ := r.S.H.Search(ctx, r.Wiz.ID, "dentist", 5)
+	if got.Ignored != 1 || got.Title != house.IgnoredTitle || len(mems) != 0 || len(hits) != 0 {
+		t.Fatalf("ignored: %+v mems %d hits %d", got, len(mems), len(hits))
+	}
+	r.do(wiz, "POST", fmt.Sprintf("/api/conversations/%d/ignore", c.ID), map[string]bool{"ignore": false}, nil)
+	r.S.H.Tick(ctx, time.Now())
+	got, _ = r.DB.Conversation(ctx, c.ID, 0)
+	if got.Ignored != 0 || got.Title == house.IgnoredTitle {
+		t.Fatalf("brought back: %+v", got)
 	}
 }

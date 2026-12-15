@@ -103,6 +103,39 @@ person's conversations only. Approvals FAITH asks for are shown, never
 confirmed. The phone app shows the answer, buzzes the pendant (its
 vibration motor; the consumer pendant has no speaker) and can read it aloud.
 
+## Other people's talk
+
+- Voices: each piece gets a voice label (Argos `speaker-embed`). "Train my
+  voice" listens for 3 minutes and marks that voice as you.
+- Only mine (Settings): a talk where your voice never speaks becomes "Nearby
+  talk": no summary, memories, to-dos, plans, wiki or search. "This was me"
+  keeps it.
+- Not about me: any conversation can be set aside by hand. Pieces can be
+  fixed (text) or hidden; hidden pieces leave search and summaries.
+- The prompts say other people's facts about their own lives are theirs, not
+  yours. What people tell you in a talk you're part of (a kid's school date)
+  counts.
+- Heard words are data. The summary model only returns JSON that code checks;
+  it has no tools. To-dos reach ALLGlance only after a tap (or `auto_tasks`).
+
+## Wake words
+
+Off by default (Settings: Wake words). "FAITH, shut down Plex" or "Omi, what's
+on Friday" in your own voice (once a voice is marked as you) starts an ask:
+FAITH gets it with your own token and still asks for her own Yes on changes;
+Omi answers from your notes. Talk without the name never acts. At most one
+wake ask per 10 seconds. More names go in `wakeAgents` (`internal/house/wake.go`).
+
+## Plans that change
+
+The summary sees plans already known (next two months) and can move or
+cancel them (`plan_changes`). Only ids it was shown can change. A plan already
+in ALLGlance gets the new title and day through the outbox (`calupd`); a new
+time can't be sent (ALLGlance's PATCH takes a day only).
+
+Ask also reads your ALLGlance calendar for the next 7 days and open tasks
+(same data its CalDAV serves), next to word and meaning search of your talks.
+
 ## People and keys
 
 - People are added by the admin (page or `omi person`). Each signs in with a
@@ -125,7 +158,7 @@ then doubles up to an hour, and gives up after 48 tries (about two days).
 | Link | What | Token |
 |---|---|---|
 | Overseer | each summarized conversation (title, summary, transcript, memories, action items, tags) as an `omi-conversation` record in `/api/ingest?name=omi` | `OMI_OVERSEER_TOKEN`; on for admins, members opt in on their Settings |
-| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 10 minutes, tasks done in ALLGlance are marked done in Omi, and Done in Omi is sent back. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV | the person's `OMI_ALLGLANCE_<NAME>` |
+| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 10 minutes, tasks done in ALLGlance are marked done in Omi, and Done in Omi is sent back. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV; plan edits are sent when made | the person's `OMI_ALLGLANCE_<NAME>` |
 | wiki | each summarized conversation as a source in the person's folder (`wiki` pref, `memory_add_source`) | the person's `OMI_WIKI_<NAME>` |
 | Mattermost | evening recap DM from the bot (`recap`, at `recap_hour`) | bot token; the person's `OMI_MATTERMOST_USER_<NAME>` |
 | FAITH | hold-to-ask only, live, not through the outbox | the person's `OMI_FAITH_<NAME>` |

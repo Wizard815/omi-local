@@ -67,6 +67,7 @@ type Prefs struct {
 	AutoCalendar bool     `json:"auto_calendar,omitempty"` // put heard events on the ALLGlance calendar without a tap
 	Wiki         bool     `json:"wiki,omitempty"`          // each summary into the person's wiki folder
 	DoubleTap    string   `json:"double_tap,omitempty"`    // "pause" (default) or "moment"
+	Wake         bool     `json:"wake,omitempty"`          // "FAITH, …" or "Omi, …" spoken asks (off by default)
 	OnlyMine     bool     `json:"only_mine,omitempty"`     // talk where "Me" never speaks is set aside: no memories, plans or links
 	Recap        bool     `json:"recap,omitempty"`         // evening recap by Mattermost DM
 	RecapHour    int      `json:"recap_hour,omitempty"`    // 21 by default
@@ -349,6 +350,7 @@ func (h *House) transcribe(ctx context.Context, j job) {
 	}
 	if !pending {
 		h.labelVoice(ctx, j.person, j.device, j.piece.Start, j.piece.End, wav)
+		h.heardWake(ctx, j.person, j.device, j.piece.Start, j.piece.End, text)
 	}
 }
 
