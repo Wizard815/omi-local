@@ -50,7 +50,16 @@ run on a phone.
   the pendant and written on connect from the person's saved settings
   (`/api/v1/me`, set on the web page or in the app). Changes in the app are
   written at once and saved with `PUT /api/v1/pendant`.
-- **Buzz.** A tap buzzes 100 ms; a ready answer 300 ms (Settings → Buzz).
+- **Buttons.** Tap: marked talk. Double tap: pause/resume (mute + paused
+  light brightness). Hold about a second and let go: ask, then speak.
+  Holding 3 s turns the pendant off (stock firmware).
+- **Buzzes.** Marked on 300 ms, off 100. Paused 100+100, recording 500.
+  Listening 100, answer ready 300+300.
+- **Ask Omi.** A screen that listens on the phone's microphone until you
+  pause, or takes typing; answers are read aloud with the phone's speaker
+  when "Read answers aloud" is on. Pick Omi under Settings → Apps → Default
+  apps → Digital assistant app and the assist gesture opens it. It answers
+  questions only; it doesn't read the screen or work other apps.
 - **Marked talk.** A single tap, the app's button or the widget's Mark.
 - **Omi page tab.** The web page inside the app (Today, Calendar, Search,
   Settings, and House for admins). It signs in on its own: password or

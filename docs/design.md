@@ -67,7 +67,9 @@ A.U.T.O: Go, one container, SQLite, an embedded page, fakes for every test.
    voice, a conversation where labelled voices speak but never theirs becomes
    "Nearby talk": no memories, to-dos, plans, wiki page, Overseer record or
    day summary. When they did speak, the model is told their label and keeps
-   only what they said or agreed to.
+   only what they said or agreed to. "This was me, keep it" on a Nearby
+   talk sums it up as yours. **Train my voice** (Settings) takes three
+   minutes of what the pendant hears as "Me": read the text out loud, alone.
 12. **Plans.** The summary also returns plans with a day ("dentist Thursday
    at 3"). Code checks the date and time. They show on the Calendar page and
    go to the ALLGlance calendar (dayGLANCE) after a tap, or on their own with
@@ -82,9 +84,16 @@ A.U.T.O: Go, one container, SQLite, an embedded page, fakes for every test.
 
 | Press | What happens |
 |---|---|
-| single tap | starts a marked talk; the next tap ends it. Everything heard in between is one conversation (even across pauses, up to 30 quiet minutes), kept apart from the day summary |
-| double tap | marks a moment at that time (shown on the day) |
-| long press, or hold | starts a hold-to-ask; release ends it |
+| single tap | starts a marked talk; the next tap ends it. Everything heard in between is one conversation (even across pauses, up to 30 quiet minutes), kept apart from the day summary. Buzz: on 1 medium, off 1 short |
+| double tap | pauses or resumes recording: the phone mutes the pendant and dims its light to the paused brightness. Buzz: paused 2 short, recording 1 long. Settings can make it mark a moment instead |
+| hold about a second, let go | asks a question: what you say next, up to a 1.5 s pause (nothing in 8 s gives up). Buzz: 1 short when it listens, 2 medium when the answer is ready |
+| hold 3 seconds | the stock firmware turns the pendant off |
+
+The stock CV1 firmware sends only tap, double tap and release (after a hold
+of 0.3 to 3 s). It never sends press or long press, and it can't change the
+light's colour from the app (blue connected, red not, green charging). Pause
+is shown by brightness and buzzes. Firmware that does send press gets a true
+hold-to-ask (the question is the hold).
 | phone: End conversation | closes the open conversation now |
 
 Hold-to-ask waits until the audio up to the release has arrived, writes the
@@ -146,8 +155,9 @@ they are written down. Old audio is cleaned once a day.
   page).
 - **Radio Tower.** Omi has no desk there yet. Radio Tower refuses unknown
   desks, so it needs an `omi` desk added on its side first.
-- **Voices with a real model.** Voice labels and Only mine are tested with a
-  stand-in voice model only. Which Argos model to use is still open.
+- **Voices with a real model.** Voice labels, training and Only mine are
+  tested with a stand-in voice model only. Argos's `speaker-embed`
+  (resemblyzer) is the default; it hasn't been tried on pendant audio.
 - **The phone app has not run on a phone yet**, and its Kotlin has not been
   compiled in the cloud session (Maven Central rate limits). The server is
   fully tested with fakes.

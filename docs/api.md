@@ -14,6 +14,8 @@ All JSON. Errors are `{"error": "plain words"}`.
 | `GET /api/v1/live?after=&asks_after=` | newest pieces written down, and hold-to-ask answers |
 | `GET /api/v1/me` | person, devices, which house links are ready, model calls on or off, `pendant` settings, `quiet_min`, `marked` |
 | `PUT /api/v1/pendant` | `{"muted","light" 0–100,"gain" 0–8,"buzz"}`: settings changed on the phone, saved for the person |
+| `POST /api/v1/ask` | the phone's own question: `audio/wav` body (its microphone) or `{"question"}` → `{"question","answer","via"}` |
+| `POST /api/v1/voices/train` | start voice training (`{"stop":true}` ends it) → `{"training_until","read"}` |
 | `POST /api/v1/mark` | start or end a marked talk (same as a single tap) → `{"said","marked"}` |
 | `GET /api/v1/glance` | for widgets: `conversations`, `todos`, `next_todo`, `last_title`, `day_title`, `marked`, `next_event` |
 | `POST /api/v1/end` | close the open conversation now |
@@ -35,7 +37,8 @@ signed-in person's own.
 - `POST /api/events/{id}` `{"do":"add|dismissed|new","title","date","time","minutes"}`
 - `GET /api/allglance/tasks`, `POST /api/allglance/tasks/{source}/{id}` `{"done"}`
 - `POST /api/day/summary` `{"date"}`: write the day summary now
-- `GET /api/voices`, `PUT /api/voices/{id}` `{"name","me"}`
+- `GET /api/voices`, `PUT /api/voices/{id}` `{"name","me"}`, `POST /api/voices/train`
+- `POST /api/conversations/{id}/keep`: "This was me" on a Nearby talk
 - `POST /api/mark`: start or end a marked talk
 - `GET /api/actions`, `POST /api/actions/{id}` `{"do":"add|done|dismissed|new"}`
 - `GET|PUT /api/prefs`

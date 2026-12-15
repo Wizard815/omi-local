@@ -6,10 +6,10 @@ Omi asks Argos for three names. Point them at real models in Argos:
 
 | Name | Use | Suggested |
 |---|---|---|
-| `whisper-1` | speech to text | whisper.cpp (large-v3-turbo) |
+| `whisper-1` | speech to text | in Wizard's Argos this is already an alias of `cohere-transcribe-2` (Cohere Transcribe 2.0) |
 | `omi` | summaries, Ask my day | the house's main chat model |
 | `omi-embed` | meaning search | the house embedder |
-| `OMI_VOICE_MODEL` (optional) | voice labels, Only mine | a speaker-embedding model served at Argos `/upstream/<model>/embed` |
+| `OMI_VOICE_MODEL` (default `speaker-embed`, `off` to stop) | voice labels, training, Only mine | Argos's `speaker-embed` (resemblyzer), at `/upstream/<model>/embed` |
 
 Give Omi its own Argos key (`OMI_ARGOS_KEY`). Omi sends `X-Argos-App: omi`
 so its calls show under its own name on Argos's Callers page.
@@ -30,6 +30,11 @@ with `sqlite3 .backup`.
 Port 8125 serves the page, the phone API and `/mcp`. Phones away from home
 need it through the tunnel or reverse proxy with HTTPS; set
 `OMI_SECURE_COOKIES=on` then.
+
+People can come from the config too: `OMI_PEOPLE=Wizard:admin:wizard815,Kid:member:kiddo`
+adds anyone missing at start and links their Authentik username (roles of
+people who already exist are left to the House page). Or by command:
+`omi person NAME admin AUTHENTIK_USER`, `omi authentik NAME AUTHENTIK_USER`.
 
 If the page sits behind Authentik, have the proxy send
 `X-Authentik-Gate: <OMI_AUTHENTIK_GATE_SECRET>` and `X-Authentik-Username`.
