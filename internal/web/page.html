@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Omi</title>
+<style>
+:root{--bg:#f7f3ec;--pane:#fffdf9;--side:#efe8dc;--ink:#22201c;--quiet:#6e675c;--line:#e3dbcd;--hover:#f3eee5;
+  --accent:#2f6f8f;--accent-ink:#fff;--chip:#efe9de;--warn:#9a5b00;--warn-bg:#fff4e0;--good:#2e7d4f;--bad:#a3322a;--focus:#c9a227}
+@media (prefers-color-scheme:dark){:root{--bg:#16171a;--pane:#1d1f23;--side:#131417;--ink:#e9e6e1;--quiet:#9b968e;--line:#2c2e33;--hover:#23252a;
+  --accent:#6fb3d6;--accent-ink:#0f1a20;--chip:#2a2c31;--warn:#e7ad54;--warn-bg:#2f2717;--good:#7fcf9c;--bad:#ef8a80;--focus:#e0b93a}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+.side{background:var(--side);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+.brand{display:flex;gap:10px;align-items:center;padding:0 8px 12px}
+.logo{width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700}
+.brand h1{font-size:16px;margin:0}.brand small{display:block;color:var(--quiet);font-weight:400;font-size:12px}
+.nav{display:flex;align-items:center;min-height:44px;padding:0 12px;border:0;border-radius:8px;background:none;text-align:left;cursor:pointer}
+.nav:hover{background:var(--hover)}.nav[aria-current=page]{background:var(--pane);font-weight:600;box-shadow:inset 3px 0 var(--accent)}
+.spacer{flex:1}
+main{padding:22px clamp(14px,3vw,36px);max-width:980px;width:100%}
+h2{margin:0 0 4px;font-size:22px}h3{margin:18px 0 8px;font-size:16px}
+.sub{color:var(--quiet);margin:0 0 16px}
+.card{background:var(--pane);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 10px}
+.conv{cursor:pointer;width:100%;text-align:left;display:block}
+.conv:hover{background:var(--hover)}
+.meta{color:var(--quiet);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--chip);margin-left:6px}
+.badge.bad{background:var(--warn-bg);color:var(--warn)}.badge.good{color:var(--good)}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--pane);cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.small{min-height:36px;padding:0 10px;font-size:13.5px}
+.btn.danger{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=password],input[type=search],input[type=number],select,textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--pane);padding:8px 12px;width:100%}
+label{display:grid;gap:4px;font-size:14px;margin:0 0 10px}
+label.check{display:flex;gap:10px;align-items:center;min-height:44px}
+label.check input{width:22px;height:22px}
+.seg{padding:6px 0;border-top:1px solid var(--line)}.seg:first-child{border-top:0}
+.seg time{color:var(--quiet);font-size:13px;margin-right:8px}
+.live{max-height:260px;overflow:auto}
+.ans{white-space:pre-wrap}
+.empty{color:var(--quiet);padding:10px 0}
+.err{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 14px;margin:0 0 12px}
+.key{font-family:ui-monospace,monospace;word-break:break-all;background:var(--chip);padding:8px 10px;border-radius:8px}
+.code{font:700 34px ui-monospace,monospace;letter-spacing:.2em}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px}
+.login{max-width:380px;margin:12vh auto;background:var(--pane);border:1px solid var(--line);border-radius:14px;padding:24px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;display:none}
+@media (max-width:760px){.app{grid-template-columns:1fr}.side{flex-direction:row;flex-wrap:wrap;padding:8px}.brand{width:100%;padding-bottom:4px}.spacer{display:none}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+const $=(s,e=document)=>e.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hm=ms=>new Date(ms).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+const day=ms=>new Date(ms).toLocaleDateString([], {weekday:"short",month:"short",day:"numeric"});
+let me=null, view="today", date=new Date().toISOString().slice(0,10), liveAfter=0, timer=null;
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3500)}
+async function api(method,path,body){
+  const r=await fetch(path,{method,headers:{"Content-Type":"application/json","X-Omi":"1"},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({error:"Omi isn't answering. Check that its container is running."}));
+  if(!r.ok){if(r.status===401&&path!=="/api/login"){me=null;render();}throw new Error(j.error||("HTTP "+r.status))}
+  return j;
+}
+async function start(){try{me=await api("GET","/api/me")}catch(e){me=null}render()}
+function render(){
+  clearInterval(timer);
+  if(!me){$("#root").innerHTML=`<form class="login" id="lf"><h2>Omi</h2><p class="sub">Sign in to your conversations.</p>
+    <div id="le"></div><label>Name<input type="text" id="ln" autocomplete="username" required></label>
+    <label>Password<input type="password" id="lp" autocomplete="current-password" required></label>
+    <button class="btn primary" style="width:100%">Sign in</button></form>`;
+    $("#lf").onsubmit=async ev=>{ev.preventDefault();try{await api("POST","/api/login",{name:$("#ln").value,password:$("#lp").value});start()}catch(e){$("#le").innerHTML=`<p class="err" role="alert">${esc(e.message)}</p>`}};return}
+  const views=[["today","Today"],["search","Search"],["ask","Ask my day"],["memories","Memories"],["todo","To do"],["devices","Devices & keys"],["settings","Settings"]];
+  if(me.person.role==="admin")views.push(["admin","House"]);
+  $("#root").innerHTML=`<div class="app"><nav class="side" aria-label="Omi"><div class="brand"><div class="logo" aria-hidden="true">o</div><h1>Omi<small>${esc(me.person.name)}</small></h1></div>
+    ${views.map(([k,t])=>`<button class="nav" data-v="${k}" ${view===k?'aria-current="page"':""}>${t}</button>`).join("")}
+    <div class="spacer"></div><button class="nav" id="out">Sign out</button></nav><main id="main" tabindex="-1"></main></div>`;
+  document.querySelectorAll(".nav[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
+  $("#out").onclick=async()=>{await api("POST","/api/logout");me=null;render()};
+  ({today,search,ask,memories,todo,devices,settings,admin,conv:conversation})[view.split(":")[0]]();
+}
+const M=()=>$("#main");
+function fail(e){M().insertAdjacentHTML("afterbegin",`<p class="err" role="alert">${esc(e.message)}</p>`)}
+
+async function today(){
+  M().innerHTML=`<h2>Today</h2><p class="sub">What your pendant picked up. <span id="mc"></span></p>
+   <div class="row" style="margin-bottom:12px"><input type="date" id="dt" value="${date}" aria-label="Day" style="max-width:200px">
+   <button class="btn" id="endnow">End the conversation now</button></div>
+   <div class="card"><h3 style="margin-top:0">Live</h3><div class="live" id="live" aria-live="polite"><p class="empty">Nothing heard in a while.</p></div></div>
+   <div id="day"></div>`;
+  if(!me.model_calls)$("#mc").innerHTML=`<span class="badge bad">Model calls are off: nothing is written down or summarized until they're back on</span>`;
+  $("#dt").onchange=e=>{date=e.target.value;loadDay()};
+  $("#endnow").onclick=async()=>{const r=await api("POST","/api/end");toast(r.ended?"Ended. The summary comes in a minute.":"No conversation was open.")};
+  liveAfter=0;await poll();timer=setInterval(poll,4000);loadDay();
+}
+async function poll(){
+  try{const r=await api("GET","/api/live?after="+liveAfter);if(!r.segments.length)return;
+    const el=$("#live");if(!el)return;if(!liveAfter)el.innerHTML="";
+    r.segments.reverse().forEach(s=>{liveAfter=Math.max(liveAfter,s.id);el.insertAdjacentHTML("beforeend",`<div class="seg"><time>${hm(s.start)}</time>${esc(s.text)}</div>`)});
+    el.scrollTop=el.scrollHeight}catch(e){}
+}
+async function loadDay(){
+  try{const d=await api("GET","/api/day?date="+date);const el=$("#day");
+    let h=`<h3>${d.conversations.length} conversation${d.conversations.length===1?"":"s"}</h3>`;
+    if(!d.conversations.length)h+=`<p class="empty">None on this day.</p>`;
+    h+=d.conversations.map(c=>`<button class="card conv" data-id="${c.id}"><strong>${esc(c.title||"Still listening…")}</strong>${badge(c)}
+      <div class="meta">${hm(c.start)} to ${hm(c.end)}</div><div>${esc(c.summary)}</div></button>`).join("");
+    if(d.moments.length)h+=`<h3>Moments you marked</h3>`+d.moments.map(m=>`<div class="card">${hm(m.at)}</div>`).join("");
+    if(d.actions.length)h+=`<h3>New to-dos</h3>`+d.actions.map(actionCard).join("");
+    el.innerHTML=h;el.querySelectorAll(".conv").forEach(b=>b.onclick=()=>{view="conv:"+b.dataset.id;render()});wireActions(el)}catch(e){fail(e)}
+}
+function badge(c){return {open:`<span class="badge">listening</span>`,closed:`<span class="badge">summarizing</span>`,failed:`<span class="badge bad">summary failed</span>`}[c.status]||""}
+async function conversation(){
+  const id=view.split(":")[1];
+  try{const r=await api("GET","/api/conversations/"+id);const c=r.conversation;
+    M().innerHTML=`<button class="btn small" id="back">Back</button><h2 style="margin-top:12px">${esc(c.title||"Conversation")}${badge(c)}</h2>
+     <p class="sub">${day(c.start)}, ${hm(c.start)} to ${hm(c.end)}${(r.tags||[]).map(t=>`<span class="badge">${esc(t.text)}</span>`).join("")}</p>
+     ${c.why?`<p class="err">${esc(c.why)}</p>`:""}<div class="card">${esc(c.summary)||'<span class="empty">No summary yet.</span>'}</div>
+     <div class="row"><button class="btn" id="again">Summarize again</button><button class="btn danger" id="del">Delete this conversation</button></div>
+     <h3>Transcript</h3><div class="card">${r.segments.map(s=>`<div class="seg"><time>${hm(s.start)}</time>${esc(s.text)}
+       ${s.has_audio?` <button class="btn small" data-a="${s.id}" aria-label="Play the audio from ${hm(s.start)}">Play</button>`:""}</div>`).join("")}</div>`;
+    $("#back").onclick=()=>{view="today";render()};
+    $("#again").onclick=async()=>{await api("POST",`/api/conversations/${id}/again`);toast("Summarizing again")};
+    $("#del").onclick=async()=>{if(!confirm("Delete this conversation, its text and audio? This can't be undone."))return;await api("DELETE","/api/conversations/"+id);view="today";render()};
+    M().querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>new Audio("/api/audio/"+b.dataset.a).play());
+  }catch(e){fail(e)}
+}
+async function search(){
+  M().innerHTML=`<h2>Search</h2><p class="sub">Your own conversations, by words and meaning.</p>
+   <form id="sf" class="row"><input type="search" id="q" aria-label="Search for" style="flex:1"><button class="btn primary">Search</button></form><div id="hits" aria-live="polite"></div>`;
+  $("#sf").onsubmit=async ev=>{ev.preventDefault();try{const r=await api("GET","/api/search?q="+encodeURIComponent($("#q").value));
+    $("#hits").innerHTML=r.hits.length?r.hits.map(h=>`<button class="card conv" data-id="${h.conversation}"><strong>${esc(h.title||"Conversation")}</strong>
+      <div class="meta">${day(h.start)} ${hm(h.start)}</div>${esc(h.text)}</button>`).join(""):`<p class="empty">Nothing found.</p>`;
+    $("#hits").querySelectorAll(".conv").forEach(b=>b.onclick=()=>{view="conv:"+b.dataset.id;render()})}catch(e){fail(e)}};
+  $("#q").focus();
+}
+async function ask(){
+  M().innerHTML=`<h2>Ask my day</h2><p class="sub">Answers come from your own conversations and memories (FAITH answers when she's set up for you).</p>
+   <form id="af"><label>Question<textarea id="aq" rows="2"></textarea></label><button class="btn primary">Ask</button></form><div id="aa" aria-live="polite"></div>`;
+  $("#af").onsubmit=async ev=>{ev.preventDefault();$("#aa").innerHTML=`<p class="empty">Thinking…</p>`;
+    try{const r=await api("POST","/api/ask",{question:$("#aq").value});$("#aa").innerHTML=`<div class="card ans">${esc(r.answer)}<div class="meta">answered by ${esc(r.via)}</div></div>`}
+    catch(e){$("#aa").innerHTML=`<p class="err" role="alert">${esc(e.message)}</p>`}};
+}
+async function memories(){
+  try{const r=await api("GET","/api/memories");
+    M().innerHTML=`<h2>Memories</h2><p class="sub">Lasting facts Omi kept from your conversations. Remove any that are wrong.</p>
+     ${r.memories.length?r.memories.map(m=>`<div class="card row"><span style="flex:1">${esc(m.text)}</span><button class="btn small danger" data-m="${m.id}" aria-label="Remove: ${esc(m.text)}">Remove</button></div>`).join(""):`<p class="empty">No memories yet.</p>`}`;
+    M().querySelectorAll("[data-m]").forEach(b=>b.onclick=async()=>{await api("DELETE","/api/memories/"+b.dataset.m);memories()})}catch(e){fail(e)}
+}
+function actionCard(a){
+  const st={new:"",adding:`<span class="badge">sending to ALLGlance</span>`,added:`<span class="badge good">in ALLGlance</span>`,done:`<span class="badge good">done</span>`,dismissed:`<span class="badge">dismissed</span>`}[a.status]||"";
+  return `<div class="card"><div>${esc(a.text)}${a.due?` <span class="badge">${esc(a.due)}</span>`:""}${st}</div>
+   ${a.status==="new"?`<div class="row" style="margin-top:8px">${me.links.allglance?`<button class="btn small" data-act="${a.id}" data-do="add">Add to ALLGlance</button>`:""}
+   <button class="btn small" data-act="${a.id}" data-do="done">Done</button><button class="btn small" data-act="${a.id}" data-do="dismissed">Not a to-do</button></div>`:""}</div>`;
+}
+function wireActions(el){el.querySelectorAll("[data-act]").forEach(b=>b.onclick=async()=>{try{await api("POST","/api/actions/"+b.dataset.act,{do:b.dataset.do});toast("Saved");render()}catch(e){toast(e.message)}})}
+async function todo(){
+  try{const r=await api("GET","/api/actions");
+    M().innerHTML=`<h2>To do</h2><p class="sub">Things you said you'd do. Nothing goes to ALLGlance without your tap, unless you turned on "add automatically".</p>${r.actions.length?r.actions.map(actionCard).join(""):`<p class="empty">Nothing yet.</p>`}`;
+    wireActions(M())}catch(e){fail(e)}
+}
+async function devices(){
+  try{const [d,k]=await Promise.all([api("GET","/api/devices"),api("GET","/api/keys")]);
+    M().innerHTML=`<h2>Devices & keys</h2><p class="sub">Pair a phone running the Omi app, then pair the pendant inside the app.</p>
+     <div class="card"><h3 style="margin-top:0">Pair a phone</h3><p>In the phone app, enter this server's address and a pairing code. A code works once, for 10 minutes.</p>
+      <button class="btn primary" id="pc">Make a pairing code</button><div id="pco" aria-live="polite"></div></div>
+     <h3>Pendants</h3>${d.devices.length?`<table><thead><tr><th>Pendant</th><th>Battery</th><th>Firmware</th><th>Last heard</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
+      ${d.devices.map(v=>`<tr><td>${esc(v.name||v.id)}</td><td>${v.battery<0?"unknown":v.battery+"%"}</td><td>${esc(v.firmware||"unknown")}</td><td>${v.last_seen?day(v.last_seen)+" "+hm(v.last_seen):"never"}</td>
+      <td><button class="btn small danger" data-dev="${esc(v.id)}" aria-label="Remove ${esc(v.name||v.id)}">Remove</button></td></tr>`).join("")}</tbody></table>`:`<p class="empty">No pendant has sent audio yet.</p>`}
+     <h3>Keys</h3><p class="meta">Device keys belong to phones. A read key lets an app (FAITH, Hermes, getmytools) search your conversations over /mcp; it never changes anything.</p>
+     ${k.keys.length?`<table><tbody>${k.keys.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.kind}</td><td>${x.last_used?"used "+day(x.last_used):"never used"}</td>
+      <td><button class="btn small danger" data-key="${x.id}" aria-label="Remove key ${esc(x.name)}">Remove</button></td></tr>`).join("")}</tbody></table>`:""}
+     <form id="kf" class="row" style="margin-top:10px"><input type="text" id="kn" placeholder="FAITH" aria-label="Read key name" style="max-width:260px"><button class="btn">Make a read key</button></form><div id="ko"></div>`;
+    $("#pc").onclick=async()=>{const r=await api("POST","/api/pair-code",{});$("#pco").innerHTML=`<p>Server: <span class="key">${esc(location.origin)}</span></p><p>Code: <span class="code">${esc(r.code)}</span></p>`};
+    $("#kf").onsubmit=async ev=>{ev.preventDefault();try{const r=await api("POST","/api/keys",{kind:"read",name:$("#kn").value});
+      $("#ko").innerHTML=`<p>Copy it now; it won't be shown again.</p><p class="key">${esc(r.key)}</p>`}catch(e){toast(e.message)}};
+    M().querySelectorAll("[data-dev]").forEach(b=>b.onclick=async()=>{await api("DELETE","/api/devices/"+encodeURIComponent(b.dataset.dev));devices()});
+    M().querySelectorAll("[data-key]").forEach(b=>b.onclick=async()=>{await api("DELETE","/api/keys/"+b.dataset.key);devices()});
+  }catch(e){fail(e)}
+}
+async function settings(){
+  try{const r=await api("GET","/api/prefs");const p=r.prefs,l=r.links;
+    const chk=(id,on,txt,ok,why)=>`<label class="check"><input type="checkbox" id="${id}" ${on?"checked":""} ${ok?"":"disabled"}> ${txt}${ok?"":` <span class="badge">${why}</span>`}</label>`;
+    M().innerHTML=`<h2>Settings</h2><form id="pf" class="card">
+     <label>Minutes of quiet that end a conversation (house default ${r.defaults.quiet_min})<input type="number" id="q" min="0" max="60" value="${p.quiet_min||0}"></label>
+     <label>Days to keep audio (house default ${r.defaults.keep_audio}; 0 keeps none)<input type="number" id="ka" min="0" max="365" value="${p.keep_audio??r.defaults.keep_audio}"></label>
+     ${chk("at",p.auto_tasks,"Add to-dos to ALLGlance automatically",l.allglance,"ALLGlance isn't set up for you")}
+     ${chk("wk",p.wiki,"Save each conversation to my wiki folder",l.wiki,"the wiki isn't set up for you")}
+     ${chk("rc",p.recap,"Send me an evening recap on Mattermost",l.mattermost,"Mattermost isn't set up for you")}
+     <label>Recap hour (0 to 23)<input type="number" id="rh" min="0" max="23" value="${p.recap_hour||21}"></label>
+     ${chk("ov",p.overseer??(me.person.role==="admin"),"Send my conversations to Overseer (house memory and training, redacted)",l.overseer,"Overseer isn't set up")}
+     <button class="btn primary">Save</button></form>
+     <form id="pw" class="card"><h3 style="margin-top:0">Password</h3><label>New password (12 characters or more)<input type="password" id="np" autocomplete="new-password"></label><button class="btn">Change password</button></form>`;
+    $("#pf").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/prefs",{quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,
+      wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked});toast("Saved")}catch(e){toast(e.message)}};
+    $("#pw").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/password",{password:$("#np").value});toast("Password changed. Sign in again.");me=null;render()}catch(e){toast(e.message)}};
+  }catch(e){fail(e)}
+}
+async function admin(){
+  try{const [p,s,mc]=await Promise.all([api("GET","/api/people"),api("GET","/api/status"),api("GET","/api/model-calls")]);
+    const links=n=>Object.entries(s.links[n]||{}).map(([k,v])=>`<span class="badge ${v?"good":""}">${k} ${v?"on":"off"}</span>`).join("");
+    M().innerHTML=`<h2>House</h2><p class="sub">People who wear a pendant, and how Omi reaches the rest of the house.</p>
+     <div class="card row"><label class="check" style="margin:0"><input type="checkbox" role="switch" id="mcs" ${mc.on?"checked":""} ${mc.forced_off?"disabled":""}> Model calls ${mc.on?"on":"off"}</label>
+      ${mc.forced_off?`<span class="badge bad">forced off by OMI_MODEL_CALLS=off</span>`:""}</div>
+     <h3>People</h3><table><tbody>${p.people.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.role}</td><td>${x.authentik?"Authentik: "+esc(x.authentik):""}</td><td>${links(x.name)}</td>
+      <td><button class="btn small" data-pair="${x.id}">Pairing code</button></td></tr>`).join("")}</tbody></table><div id="pairout" aria-live="polite"></div>
+     <form id="ap" class="card" style="margin-top:12px"><h3 style="margin-top:0">Add a person</h3><label>Name<input type="text" id="an" required></label>
+      <label>Authentik username (optional)<input type="text" id="aa"></label><label>Password (optional with Authentik)<input type="password" id="apw" autocomplete="new-password"></label>
+      <button class="btn primary">Add</button></form>
+     <h3>Waiting to send</h3><p>${Object.keys(s.outbox).length?Object.entries(s.outbox).map(([k,v])=>`${esc(k)}: ${v}`).join(", "):"Nothing waiting."}</p>`;
+    $("#mcs").onchange=async e=>{await api("PUT","/api/model-calls",{on:e.target.checked});toast("Model calls "+(e.target.checked?"on":"off"));admin()};
+    M().querySelectorAll("[data-pair]").forEach(b=>b.onclick=async()=>{const r=await api("POST","/api/pair-code",{person:+b.dataset.pair});
+      $("#pairout").innerHTML=`<p>Code for that person's phone: <span class="code">${esc(r.code)}</span> (10 minutes)</p>`});
+    $("#ap").onsubmit=async ev=>{ev.preventDefault();try{await api("POST","/api/people",{name:$("#an").value,authentik:$("#aa").value,password:$("#apw").value});toast("Added");admin()}catch(e){toast(e.message)}};
+  }catch(e){fail(e)}
+}
+start();
+</script>
+</body>
+</html>

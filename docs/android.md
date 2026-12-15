@@ -1,0 +1,54 @@
+# The phone app
+
+`android/` is a Kotlin app (Jetpack Compose). It is a pipe with a spool: it
+talks to the pendant over Bluetooth, keeps audio on the phone until the
+server has it, and shows what was heard and hold-to-ask answers. All the
+thinking is on the server.
+
+| Module | What |
+|---|---|
+| `core` | plain Kotlin, no Android: the pendant protocol (`Proto.kt`), batching, the spool, the uploader rules. Unit tests in `core/src/test`. |
+| `app` | the service that holds the Bluetooth link (`PendantService.kt`), the server client, settings, the screen |
+
+Build: `cd android && ./gradlew :core:test assembleRelease`. The release
+APK is signed with the debug key (house use only). Package `house.omi`,
+Android 8 (API 26) and up.
+
+**Status (2026-12-15):** written but not yet compiled or run on a phone.
+The cloud session couldn't download Gradle plugins (Maven Central rate
+limit). Expect a first round of compile fixes.
+
+## What the app does
+
+- **Pair.** Server address plus the six-digit code from the Omi page.
+- **Find my pendant.** Scans for the audio service, or a name starting
+  with Omi or Friend. It remembers the pendant and reconnects on its own,
+  also after a reboot (boot receiver) when Listening was on.
+- **Listening** runs as a foreground service (`connectedDevice`) with a
+  Stop button in the notification.
+- **Spool.** Packets are batched (about 2 s or 64 KB) into files named
+  `seq_start_codec.bin`. Uploads go oldest first with backoff. 200 removes a
+  file; 400, 409 or 413 drops it (it will never be taken); 401 stops and
+  asks to pair again. Up to 500 MB, oldest dropped past that.
+- **Buttons** go to the server as events. On a long press or release the
+  app flushes the current batch at once, so hold-to-ask answers fast.
+- **Answers** come back through `/api/v1/live`; "Read answers aloud" speaks
+  them with the phone's text to speech.
+- **Clock.** On connect the app writes the phone's time to the pendant's
+  time characteristic.
+
+## The pendant protocol (stock firmware)
+
+| Service / characteristic | UUID | Use |
+|---|---|---|
+| audio service | `19b10000-e8f2-537e-4f6c-d104768a1214` | |
+| audio data (notify) | `19b10001-…` | 3-byte header (index low, index high, part) then codec bytes |
+| codec (read) | `19b10002-…` | 1 PCM 8-bit, 20 Opus, 21 Opus 16 kHz 320 samples |
+| time sync (write) | `19b10031-…` in service `19b10030-…` | 4-byte little-endian unix seconds |
+| button (notify) | `23ba7925-0000-1000-7450-346eac492e92` | 1 tap, 2 double, 3 long, 4 press, 5 release |
+| battery | `180f` / `2a19` | percent |
+| device info | `180a` / `2a24` model, `2a26` firmware | |
+
+SD card sync (storage service `30295780-…`) is not done: its protocol
+differs between firmware versions. The Devices page shows the pendant's
+firmware once the app has connected; that decides which one to build.

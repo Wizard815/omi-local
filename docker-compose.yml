@@ -1,0 +1,18 @@
+# Omi on Unraid: ONE container. No Docker socket, no folders but its own
+# /data. It reaches Argos, Overseer, FAITH, ALLGlance, the wiki and
+# Mattermost over ai_net. Phones reach it on 8125 (or through the tunnel).
+services:
+  omi:
+    image: omi:latest
+    build: .
+    container_name: omi
+    restart: unless-stopped
+    ports: ["8125:8125"]
+    env_file: .env
+    volumes:
+      - /mnt/user/appdata/omi:/data
+    networks: [ai_net]
+
+networks:
+  ai_net:
+    external: true

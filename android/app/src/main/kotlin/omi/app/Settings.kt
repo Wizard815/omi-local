@@ -1,0 +1,46 @@
+package omi.app
+
+import android.content.Context
+
+/** What the app remembers: the server, its device key, the chosen pendant. */
+class Settings(ctx: Context) {
+    private val p = ctx.getSharedPreferences("omi", Context.MODE_PRIVATE)
+
+    var server: String
+        get() = p.getString("server", "") ?: ""
+        set(v) = p.edit().putString("server", v.trim().trimEnd('/')).apply()
+    var key: String
+        get() = p.getString("key", "") ?: ""
+        set(v) = p.edit().putString("key", v).apply()
+    var person: String
+        get() = p.getString("person", "") ?: ""
+        set(v) = p.edit().putString("person", v).apply()
+    var pendant: String // Bluetooth address
+        get() = p.getString("pendant", "") ?: ""
+        set(v) = p.edit().putString("pendant", v).apply()
+    var pendantName: String
+        get() = p.getString("pendant_name", "") ?: ""
+        set(v) = p.edit().putString("pendant_name", v).apply()
+    var listening: Boolean
+        get() = p.getBoolean("listening", true)
+        set(v) = p.edit().putBoolean("listening", v).apply()
+    var speakAnswers: Boolean
+        get() = p.getBoolean("speak", true)
+        set(v) = p.edit().putBoolean("speak", v).apply()
+    var lastAsk: Long
+        get() = p.getLong("last_ask", 0)
+        set(v) = p.edit().putLong("last_ask", v).apply()
+
+    /** The batch counter survives restarts: the server skips numbers it has seen. */
+    @Synchronized
+    fun nextSeq(): Long {
+        val n = maxOf(p.getLong("seq", 0) + 1, System.currentTimeMillis())
+        p.edit().putLong("seq", n).commit()
+        return n
+    }
+
+    val paired get() = server.isNotEmpty() && key.isNotEmpty()
+
+    /** The device id the server knows this pendant by. */
+    val deviceId get() = if (pendant.isEmpty()) "" else "omi-" + pendant.replace(":", "").lowercase()
+}

@@ -1,0 +1,387 @@
+package omi.app
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import omi.core.Batch
+import omi.core.Batcher
+import omi.core.Json
+import omi.core.Proto
+import omi.core.Spool
+import omi.core.Uploader
+import org.json.JSONObject
+import java.io.File
+import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentLinkedQueue
+
+/**
+ * PendantService holds the pendant's Bluetooth connection while the phone is
+ * in a pocket. Audio packets go into batches, batches into the spool, and the
+ * spool to the server; button presses and battery go as events. Answers to
+ * "hold to ask" are read aloud.
+ */
+@SuppressLint("MissingPermission") // the screen asks for Bluetooth before it starts this
+class PendantService : Service() {
+    private lateinit var settings: Settings
+    private lateinit var server: Server
+    private lateinit var spool: Spool
+    private lateinit var batcher: Batcher
+    private lateinit var uploader: Uploader
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val events = ConcurrentLinkedQueue<String>()
+    private val bleThread = HandlerThread("omi-ble").apply { start() }
+    private val ble = Handler(bleThread.looper)
+    private var gatt: BluetoothGatt? = null
+    private val ops = ArrayDeque<(BluetoothGatt) -> Boolean>()
+    private var busy = false
+    private var model = ""
+    private var firmware = ""
+    private var tts: TextToSpeech? = null
+    private var stopping = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = Settings(this)
+        server = Server({ settings.server }, { settings.key })
+        spool = Spool(File(filesDir, "spool"))
+        batcher = Batcher({ settings.nextSeq() })
+        uploader = Uploader(spool, server) { settings.deviceId }
+        tts = TextToSpeech(this) {}
+        startInForeground("Starting")
+        scope.launch { uploadLoop() }
+        scope.launch { pollLoop() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopping = true
+            settings.listening = false
+            disconnect()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (gatt == null) ble.post { connect(false) }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopping = true
+        disconnect()
+        flushBatch()
+        scope.cancel()
+        tts?.shutdown()
+        bleThread.quitSafely()
+        AppState.update { it.copy(connected = false, pendant = "Stopped") }
+        super.onDestroy()
+    }
+
+    // ---- Bluetooth ----
+
+    private fun connect(auto: Boolean) {
+        val addr = settings.pendant
+        if (addr.isEmpty() || stopping) {
+            AppState.update { it.copy(pendant = "No pendant chosen") }
+            return
+        }
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        if (adapter == null || !adapter.isEnabled) {
+            AppState.update { it.copy(pendant = "Bluetooth is off. Turn it on") }
+            ble.postDelayed({ connect(auto) }, 15_000)
+            return
+        }
+        val dev: BluetoothDevice = adapter.getRemoteDevice(addr)
+        AppState.update { it.copy(pendant = "Looking for ${settings.pendantName.ifEmpty { "the pendant" }}") }
+        gatt = dev.connectGatt(this, auto, callback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    private fun disconnect() {
+        gatt?.disconnect()
+        gatt?.close()
+        gatt = null
+    }
+
+    private fun queue(op: (BluetoothGatt) -> Boolean) {
+        ops.add(op)
+        next()
+    }
+
+    private fun next() {
+        if (busy) return
+        val g = gatt ?: return
+        while (ops.isNotEmpty()) {
+            val op = ops.poll() ?: return
+            if (op(g)) { busy = true; return } // wait for its callback
+        }
+    }
+
+    private fun done() { busy = false; next() }
+
+    private fun read(service: java.util.UUID, ch: java.util.UUID) = queue { g ->
+        g.getService(service)?.getCharacteristic(ch)?.let { g.readCharacteristic(it) } ?: false
+    }
+
+    private fun notify(service: java.util.UUID, ch: java.util.UUID) = queue { g ->
+        val c = g.getService(service)?.getCharacteristic(ch) ?: return@queue false
+        g.setCharacteristicNotification(c, true)
+        val d = c.getDescriptor(Proto.CCCD) ?: return@queue false
+        if (Build.VERSION.SDK_INT >= 33) {
+            g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            g.writeDescriptor(d)
+        }
+    }
+
+    private fun write(service: java.util.UUID, ch: java.util.UUID, value: ByteArray) = queue { g ->
+        val c = g.getService(service)?.getCharacteristic(ch) ?: return@queue false
+        if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(c, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            c.value = value
+            @Suppress("DEPRECATION")
+            g.writeCharacteristic(c)
+        }
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) {
+            ble.post {
+                if (state == BluetoothProfile.STATE_CONNECTED) {
+                    AppState.update { it.copy(pendant = "Connected, setting up", connected = true) }
+                    ops.clear(); busy = false
+                    g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                    if (!g.requestMtu(512)) g.discoverServices()
+                } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                    AppState.update { it.copy(pendant = "Pendant out of reach, waiting for it", connected = false) }
+                    flushBatch()
+                    events.add(Json.STOPPED)
+                    g.close()
+                    gatt = null
+                    // autoConnect: Android reconnects when the pendant comes back
+                    if (!stopping) ble.postDelayed({ if (gatt == null) connect(true) }, 2000)
+                    notifyStatus()
+                }
+            }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            ble.post { g.discoverServices() }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            ble.post {
+                if (g.getService(Proto.SERVICE_AUDIO) == null) {
+                    AppState.update { it.copy(pendant = "That device isn't an Omi pendant", problem = "No Omi audio service") }
+                    return@post
+                }
+                read(Proto.SERVICE_AUDIO, Proto.AUDIO_CODEC)
+                read(Proto.SERVICE_INFO, Proto.MODEL)
+                read(Proto.SERVICE_INFO, Proto.FIRMWARE)
+                read(Proto.SERVICE_BATTERY, Proto.BATTERY_LEVEL)
+                write(Proto.SERVICE_TIME, Proto.TIME_WRITE, Proto.timeSync(System.currentTimeMillis() / 1000))
+                notify(Proto.SERVICE_BATTERY, Proto.BATTERY_LEVEL)
+                notify(Proto.SERVICE_BUTTON, Proto.BUTTON)
+                notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA) // last: audio starts flowing
+                AppState.update { it.copy(pendant = "Listening", connected = true, problem = "") }
+                notifyStatus()
+            }
+        }
+
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            ble.post { gotRead(c, value); done() }
+        }
+
+        @Deprecated("Android 12 and older")
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            @Suppress("DEPRECATION")
+            val v = c.value ?: ByteArray(0)
+            ble.post { gotRead(c, v); done() }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { ble.post { done() } }
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) { ble.post { done() } }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            changed(c, value)
+        }
+
+        @Deprecated("Android 12 and older")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            changed(c, c.value?.clone() ?: return)
+        }
+    }
+
+    private fun gotRead(c: BluetoothGattCharacteristic, v: ByteArray) {
+        when (c.uuid) {
+            Proto.AUDIO_CODEC -> if (v.isNotEmpty()) {
+                batcher.cut()?.let { spool.put(it) } // a new codec starts a new batch
+                batcher.codec = v[0].toInt() and 0xff
+                AppState.update { it.copy(codec = batcher.codec) }
+            }
+            Proto.MODEL -> model = String(v).trim()
+            Proto.FIRMWARE -> {
+                firmware = String(v).trim()
+                AppState.update { it.copy(firmware = firmware) }
+                events.add(Json.info(settings.pendantName, model, firmware, batcher.codec))
+            }
+            Proto.BATTERY_LEVEL -> battery(v)
+        }
+    }
+
+    private fun battery(v: ByteArray) {
+        if (v.isEmpty()) return
+        val level = v[0].toInt() and 0xff
+        AppState.update { it.copy(battery = level) }
+        events.add(Json.battery(level))
+    }
+
+    /** Called on Android's Bluetooth thread for every notification: keep it quick. */
+    private fun changed(c: BluetoothGattCharacteristic, v: ByteArray) {
+        val now = System.currentTimeMillis()
+        when (c.uuid) {
+            Proto.AUDIO_DATA -> {
+                batcher.add(v, now)?.let { spool.put(it) }
+                AppState.update { it.copy(packets = it.packets + 1) }
+            }
+            Proto.BUTTON -> {
+                val code = Proto.buttonCode(v)
+                if (code == Proto.BUTTON_RELEASE || code == Proto.BUTTON_LONG) flushBatch() // the question's audio goes now
+                events.add(Json.button(code, now))
+                scope.launch { sendEvents() }
+            }
+            Proto.BATTERY_LEVEL -> battery(v)
+        }
+    }
+
+    private fun flushBatch() {
+        batcher.cut()?.let { spool.put(it) }
+    }
+
+    // ---- server ----
+
+    private suspend fun uploadLoop() {
+        var wait = 2000L
+        while (scope.isActive) {
+            delay(wait)
+            if (!settings.paired || settings.deviceId.isEmpty()) continue
+            val empty = uploader.round()
+            sendEvents()
+            wait = if (empty || uploader.lastError.isEmpty()) 2000L else minOf(wait * 2, 60_000L)
+            AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, problem = uploader.lastError) }
+        }
+    }
+
+    private fun sendEvents() {
+        if (events.isEmpty() || settings.deviceId.isEmpty()) return
+        val batch = mutableListOf<String>()
+        while (batch.size < 100) batch.add(events.poll() ?: break)
+        try {
+            val r = server.events(settings.deviceId, batch)
+            if (r.code != 200 && r.code != 400) batch.forEach { events.add(it) }
+        } catch (e: Exception) {
+            if (events.size < 500) batch.forEach { events.add(it) } // try again with the next round
+        }
+    }
+
+    /** Live text, and answers to read aloud. */
+    private suspend fun pollLoop() {
+        while (scope.isActive) {
+            delay(4000)
+            if (!settings.paired) continue
+            try {
+                val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")
+                if (r.code != 200) continue
+                val j = JSONObject(r.body)
+                val segs = j.getJSONArray("segments")
+                val live = (0 until minOf(segs.length(), 12)).map { segs.getJSONObject(it).getString("text") }
+                AppState.update { it.copy(live = live) }
+                val asks = j.getJSONArray("asks")
+                for (i in asks.length() - 1 downTo 0) {
+                    val a = asks.getJSONObject(i)
+                    val st = a.getString("status")
+                    if (st != "answered" && st != "failed") break // wait for this one, in order
+                    settings.lastAsk = a.getLong("id")
+                    val text = a.getString("answer")
+                    AppState.update { it.copy(answer = text) }
+                    if (settings.speakAnswers) tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "ask-${a.getLong("id")}")
+                }
+            } catch (e: Exception) {
+                // the upload loop reports server trouble
+            }
+        }
+    }
+
+    // ---- notification ----
+
+    private fun startInForeground(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Pendant", NotificationManager.IMPORTANCE_LOW))
+        val n = notification(text)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        else startForeground(1, n)
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, PendantService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("Omi")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop listening", stop).build())
+            .build()
+    }
+
+    private fun notifyStatus() {
+        val s = AppState.status.value
+        val text = s.pendant + if (s.battery >= 0) ", battery ${s.battery}%" else ""
+        getSystemService(NotificationManager::class.java).notify(1, notification(text))
+    }
+
+    companion object {
+        const val CHANNEL = "pendant"
+        const val STOP = "omi.STOP"
+
+        fun start(ctx: Context) {
+            Settings(ctx).listening = true
+            ctx.startForegroundService(Intent(ctx, PendantService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, PendantService::class.java).setAction(STOP))
+        }
+    }
+}

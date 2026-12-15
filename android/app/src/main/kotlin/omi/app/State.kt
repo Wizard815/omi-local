@@ -1,0 +1,24 @@
+package omi.app
+
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** What the screen shows; the service writes it. */
+data class Status(
+    val pendant: String = "Not connected",
+    val connected: Boolean = false,
+    val battery: Int = -1,
+    val codec: Int = 0,
+    val firmware: String = "",
+    val packets: Long = 0,
+    val waiting: Int = 0,
+    val sent: Long = 0,
+    val problem: String = "",
+    val live: List<String> = emptyList(),
+    val answer: String = "",
+    val found: List<Pair<String, String>> = emptyList(), // address to name, while finding
+)
+
+object AppState {
+    val status = MutableStateFlow(Status())
+    fun update(f: (Status) -> Status) { status.value = f(status.value) }
+}
