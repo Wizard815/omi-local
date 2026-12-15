@@ -12,7 +12,10 @@ All JSON. Errors are `{"error": "plain words"}`.
 | `POST /api/v1/audio?device=&seq=&start=&codec=` | body: packets, each a 2-byte little-endian length then the packet as the pendant sent it (header included). `Content-Encoding: gzip` is fine. `start` is unix ms of the first packet; `seq` only goes up per device, and a repeat is ignored. At most about a minute per batch (413 past that). |
 | `POST /api/v1/events` | `{"device","events":[…]}`; event types `battery` (`level`), `info` (`model`, `firmware`, `name`, `codec`), `button` (`code` 1–5, `at` ms), `stopped`. Answers `{"said":[…]}` for button results. 409 if the pendant belongs to someone else. |
 | `GET /api/v1/live?after=&asks_after=` | newest pieces written down, and hold-to-ask answers |
-| `GET /api/v1/me` | person, devices, which house links are ready, model calls on or off |
+| `GET /api/v1/me` | person, devices, which house links are ready, model calls on or off, `pendant` settings, `quiet_min`, `marked` |
+| `PUT /api/v1/pendant` | `{"muted","light" 0–100,"gain" 0–8,"buzz"}`: settings changed on the phone, saved for the person |
+| `POST /api/v1/mark` | start or end a marked talk (same as a single tap) → `{"said","marked"}` |
+| `GET /api/v1/glance` | for widgets: `conversations`, `todos`, `next_todo`, `last_title`, `day_title`, `marked`, `next_event` |
 | `POST /api/v1/end` | close the open conversation now |
 
 Codecs: 1 PCM 8-bit, 20 Opus, 21 Opus 16 kHz 320 samples (stock firmware).
@@ -28,6 +31,12 @@ signed-in person's own.
   `GET /api/audio/{segment}`
 - `GET /api/search?q=`, `POST /api/ask` `{"q"}`
 - `GET /api/memories`, `DELETE /api/memories/{id}`
+- `GET /api/calendar?from=YYYY-MM-DD&days=7`: ALLGlance blocks plus plans Omi heard
+- `POST /api/events/{id}` `{"do":"add|dismissed|new","title","date","time","minutes"}`
+- `GET /api/allglance/tasks`, `POST /api/allglance/tasks/{source}/{id}` `{"done"}`
+- `POST /api/day/summary` `{"date"}`: write the day summary now
+- `GET /api/voices`, `PUT /api/voices/{id}` `{"name","me"}`
+- `POST /api/mark`: start or end a marked talk
 - `GET /api/actions`, `POST /api/actions/{id}` `{"do":"add|done|dismissed|new"}`
 - `GET|PUT /api/prefs`
 - `GET /api/devices`, `DELETE /api/devices/{id}`

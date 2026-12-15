@@ -67,4 +67,13 @@ class CoreTest {
         assertEquals(3, Proto.buttonCode(byteArrayOf(3, 0, 0, 0)))
         assertEquals("""{"device":"a\"b","events":[{"type":"battery","level":5}]}""", Json.events("a\"b", listOf(Json.battery(5))))
     }
+
+    @Test fun pendantSettingsStayInRange() {
+        assertEquals(100, Proto.byteValue(Proto.light(250)))
+        assertEquals(0, Proto.byteValue(Proto.light(-3)))
+        assertEquals(8, Proto.byteValue(Proto.gain(12)))
+        assertEquals(1, Proto.byteValue(Proto.mute(true)))
+        assertEquals(2, Proto.byteValue(Proto.buzz(300)))
+        assertEquals(-1, Proto.byteValue(ByteArray(0)))
+    }
 }

@@ -15,6 +15,12 @@ data class Status(
     val problem: String = "",
     val live: List<String> = emptyList(),
     val answer: String = "",
+    val muted: Boolean = false,
+    val light: Int = -1, // as the pendant reported it
+    val gain: Int = -1,
+    val marked: Boolean = false,
+    val hasSettings: Boolean = false, // the firmware offers mute/light/gain
+    val hasHaptic: Boolean = false,
     val found: List<Pair<String, String>> = emptyList(), // address to name, while finding
 )
 

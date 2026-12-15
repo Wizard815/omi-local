@@ -80,6 +80,10 @@ class PendantService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == APPLY && gatt != null) {
+            ble.post { applySettings() }
+            return START_STICKY
+        }
         if (intent?.action == STOP) {
             stopping = true
             settings.listening = false
@@ -211,6 +215,14 @@ class PendantService : Service() {
                 write(Proto.SERVICE_TIME, Proto.TIME_WRITE, Proto.timeSync(System.currentTimeMillis() / 1000))
                 notify(Proto.SERVICE_BATTERY, Proto.BATTERY_LEVEL)
                 notify(Proto.SERVICE_BUTTON, Proto.BUTTON)
+                val has = g.getService(Proto.SERVICE_SETTINGS) != null
+                AppState.update { it.copy(hasSettings = has, hasHaptic = g.getService(Proto.SERVICE_HAPTIC) != null) }
+                if (has) {
+                    read(Proto.SERVICE_SETTINGS, Proto.MUTE)
+                    read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
+                    read(Proto.SERVICE_SETTINGS, Proto.GAIN)
+                    scope.launch { pullSettings() }
+                }
                 notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA) // last: audio starts flowing
                 AppState.update { it.copy(pendant = "Listening", connected = true, problem = "") }
                 notifyStatus()
@@ -256,7 +268,45 @@ class PendantService : Service() {
                 events.add(Json.info(settings.pendantName, model, firmware, batcher.codec))
             }
             Proto.BATTERY_LEVEL -> battery(v)
+            Proto.MUTE -> AppState.update { it.copy(muted = Proto.byteValue(v) == 1) }
+            Proto.LIGHT -> AppState.update { it.copy(light = Proto.byteValue(v)) }
+            Proto.GAIN -> AppState.update { it.copy(gain = Proto.byteValue(v)) }
         }
+    }
+
+    /** The person's pendant settings from the server (set on the web page or here). */
+    private fun pullSettings() {
+        if (!settings.paired) return
+        try {
+            val r = server.call("GET", "/api/v1/me")
+            if (r.code != 200) return
+            val j = JSONObject(r.body)
+            AppState.update { it.copy(marked = j.optBoolean("marked")) }
+            val p = j.optJSONObject("pendant") ?: return
+            if (p.has("muted")) settings.muted = p.getBoolean("muted")
+            if (p.has("light")) settings.light = p.getInt("light")
+            if (p.has("gain")) settings.gain = p.getInt("gain")
+            if (p.has("buzz")) settings.buzz = p.getBoolean("buzz")
+            ble.post { applySettings() }
+        } catch (e: Exception) {
+            // keep the pendant's own settings
+        }
+    }
+
+    /** Writes the saved settings to the pendant; unset ones are left alone. */
+    private fun applySettings() {
+        if (gatt?.getService(Proto.SERVICE_SETTINGS) == null) return
+        write(Proto.SERVICE_SETTINGS, Proto.MUTE, Proto.mute(settings.muted))
+        if (settings.light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.light))
+        if (settings.gain >= 0) write(Proto.SERVICE_SETTINGS, Proto.GAIN, Proto.gain(settings.gain))
+        read(Proto.SERVICE_SETTINGS, Proto.MUTE)
+        read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
+        read(Proto.SERVICE_SETTINGS, Proto.GAIN)
+    }
+
+    /** A short buzz on the pendant (its vibration motor). */
+    private fun buzz(ms: Int) = ble.post {
+        if (settings.buzz) write(Proto.SERVICE_HAPTIC, Proto.HAPTIC, Proto.buzz(ms))
     }
 
     private fun battery(v: ByteArray) {
@@ -278,6 +328,10 @@ class PendantService : Service() {
                 val code = Proto.buttonCode(v)
                 if (code == Proto.BUTTON_RELEASE || code == Proto.BUTTON_LONG) flushBatch() // the question's audio goes now
                 events.add(Json.button(code, now))
+                if (code == Proto.BUTTON_TAP) {
+                    AppState.update { it.copy(marked = !it.marked) } // the server starts or ends a marked talk
+                    buzz(100)
+                }
                 scope.launch { sendEvents() }
             }
             Proto.BATTERY_LEVEL -> battery(v)
@@ -314,11 +368,13 @@ class PendantService : Service() {
         }
     }
 
-    /** Live text, and answers to read aloud. */
+    /** Live text, and answers to read aloud; the widgets every minute. */
     private suspend fun pollLoop() {
+        var n = 0
         while (scope.isActive) {
             delay(4000)
             if (!settings.paired) continue
+            if (n++ % 15 == 0) OmiWidget.refresh(this@PendantService)
             try {
                 val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")
                 if (r.code != 200) continue
@@ -334,6 +390,7 @@ class PendantService : Service() {
                     settings.lastAsk = a.getLong("id")
                     val text = a.getString("answer")
                     AppState.update { it.copy(answer = text) }
+                    if (st == "answered") buzz(300)
                     if (settings.speakAnswers) tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "ask-${a.getLong("id")}")
                 }
             } catch (e: Exception) {
@@ -374,6 +431,12 @@ class PendantService : Service() {
     companion object {
         const val CHANNEL = "pendant"
         const val STOP = "omi.STOP"
+        const val APPLY = "omi.APPLY"
+
+        /** Writes changed pendant settings, if the service is running. */
+        fun apply(ctx: Context) {
+            if (Settings(ctx).listening) ctx.startService(Intent(ctx, PendantService::class.java).setAction(APPLY))
+        }
 
         fun start(ctx: Context) {
             Settings(ctx).listening = true

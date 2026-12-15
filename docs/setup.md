@@ -9,6 +9,7 @@ Omi asks Argos for three names. Point them at real models in Argos:
 | `whisper-1` | speech to text | whisper.cpp (large-v3-turbo) |
 | `omi` | summaries, Ask my day | the house's main chat model |
 | `omi-embed` | meaning search | the house embedder |
+| `OMI_VOICE_MODEL` (optional) | voice labels, Only mine | a speaker-embedding model served at Argos `/upstream/<model>/embed` |
 
 Give Omi its own Argos key (`OMI_ARGOS_KEY`). Omi sends `X-Argos-App: omi`
 so its calls show under its own name on Argos's Callers page.
@@ -75,6 +76,8 @@ this one for a while. Apps that called the old backend need changes:
   `omi_read_` key. The old `memory_created` webhook into FAITH is gone.
 - **D.A.S.H gateway:** `omi_search` should call `/mcp` `omi_search` instead
   of `/v1/dev/user/ask`.
+- **ALLGlance gateway:** its Omi adapter (`OMI_URL`, `omi_mcp` key at
+  `/v1/mcp`) should move to `http://omi:8125/mcp` with an `omi_read_` key.
 
 ## Switches
 

@@ -46,6 +46,18 @@ run on a phone.
   them with the phone's text to speech.
 - **Clock.** On connect the app writes the phone's time to the pendant's
   time characteristic.
+- **Pendant settings.** Mute, light brightness and mic gain are read from
+  the pendant and written on connect from the person's saved settings
+  (`/api/v1/me`, set on the web page or in the app). Changes in the app are
+  written at once and saved with `PUT /api/v1/pendant`.
+- **Buzz.** A tap buzzes 100 ms; a ready answer 300 ms (Settings → Buzz).
+- **Marked talk.** A single tap, the app's button or the widget's Mark.
+- **Omi page tab.** The web page inside the app (Today, Calendar, Search,
+  Settings, and House for admins). It signs in on its own: password or
+  Authentik. The device key is never a page login.
+- **Widget.** "Omi today": the day's title, counts, next plan and to-do, the
+  pendant's state, and a Mark button. Refreshed by the service about once a
+  minute and by Android every 30 minutes.
 
 ## The pendant protocol (stock firmware)
 
@@ -57,6 +69,10 @@ run on a phone.
 | time sync (write) | `19b10031-…` in service `19b10030-…` | 4-byte little-endian unix seconds |
 | button (notify) | `23ba7925-0000-1000-7450-346eac492e92` | 1 tap, 2 double, 3 long, 4 press, 5 release |
 | battery | `180f` / `2a19` | percent |
+| light (read/write) | `19b10011-…` in service `19b10010-…` | 1 byte, 0–100 |
+| mic gain (read/write) | `19b10012-…` | 1 byte, 0–8 |
+| mute (read/write) | `19b10015-…` | 1 byte, 1 = muted |
+| haptic (write) | `cab1ab96-2ea5-4f4d-bb56-874b72cfc984` in `cab1ab95-…` | 1 = 100 ms, 2 = 300 ms, 3 = 500 ms |
 | device info | `180a` / `2a24` model, `2a26` firmware | |
 
 SD card sync (storage service `30295780-…`) is not done: its protocol

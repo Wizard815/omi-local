@@ -54,13 +54,35 @@ A.U.T.O: Go, one container, SQLite, an embedded page, fakes for every test.
    with no model call. Otherwise Argos `omi` returns JSON: title, summary,
    memories, action items, tags. A bad answer keeps the transcript and marks
    the summary failed with the reason; "Again" on the page retries.
-9. **Embeddings.** Summaries and pieces get `omi-embed` vectors for meaning
-   search. `OMI_EMBED_MODEL=off` turns this off; search then uses words only.
+9. **Embeddings.** Summaries and memories get `omi-embed` vectors for
+   meaning search (Search, Ask my day, `/mcp` `omi_search`). Vectors stay in
+   Omi's database under the person; nothing else reads them.
+   `OMI_EMBED_MODEL=off` turns this off; search then uses words only.
+10. **Voices.** With `OMI_VOICE_MODEL` set, each piece of 1.5 s or more gets
+   a voice print from Argos (`POST /upstream/<model>/embed`). A print close to
+   one of the person's voices (cosine ≥ `OMI_VOICE_MATCH`) gets that label,
+   otherwise a new "Voice N". People name voices and mark one "This is me".
+   Voices are per person and never compared across people.
+11. **Only mine** (a Settings switch). When the person has a "This is me"
+   voice, a conversation where labelled voices speak but never theirs becomes
+   "Nearby talk": no memories, to-dos, plans, wiki page, Overseer record or
+   day summary. When they did speak, the model is told their label and keeps
+   only what they said or agreed to.
+12. **Plans.** The summary also returns plans with a day ("dentist Thursday
+   at 3"). Code checks the date and time. They show on the Calendar page and
+   go to the ALLGlance calendar (dayGLANCE) after a tap, or on their own with
+   `auto_calendar`.
+13. **Day summary.** From `OMI_DAY_HOUR` (21) today's unmarked conversations
+   are written up as one day summary, rewritten at most hourly. Yesterday's is
+   rewritten if a late conversation changed it, then sent once to Overseer
+   (`omi-day`) and the wiki. Marked talks and "Short talk"/"Nearby talk" stay
+   out.
 
 ## Buttons
 
 | Press | What happens |
 |---|---|
+| single tap | starts a marked talk; the next tap ends it. Everything heard in between is one conversation (even across pauses, up to 30 quiet minutes), kept apart from the day summary |
 | double tap | marks a moment at that time (shown on the day) |
 | long press, or hold | starts a hold-to-ask; release ends it |
 | phone: End conversation | closes the open conversation now |
@@ -69,7 +91,8 @@ Hold-to-ask waits until the audio up to the release has arrived, writes the
 question down with high priority, and asks FAITH with the person's own token
 if one is set (`OMI_FAITH_<NAME>`). Without FAITH, Argos answers from that
 person's conversations only. Approvals FAITH asks for are shown, never
-confirmed. The phone app shows the answer and can read it aloud.
+confirmed. The phone app shows the answer, buzzes the pendant (its
+vibration motor; the consumer pendant has no speaker) and can read it aloud.
 
 ## People and keys
 
@@ -93,13 +116,21 @@ then doubles up to an hour, and gives up after 48 tries (about two days).
 | Link | What | Token |
 |---|---|---|
 | Overseer | each summarized conversation (title, summary, transcript, memories, action items, tags) as an `omi-conversation` record in `/api/ingest?name=omi` | `OMI_OVERSEER_TOKEN`; on for admins, members opt in on their Settings |
-| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`) | the person's `OMI_ALLGLANCE_<NAME>` |
+| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 10 minutes, tasks done in ALLGlance are marked done in Omi, and Done in Omi is sent back. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV | the person's `OMI_ALLGLANCE_<NAME>` |
 | wiki | each summarized conversation as a source in the person's folder (`wiki` pref, `memory_add_source`) | the person's `OMI_WIKI_<NAME>` |
 | Mattermost | evening recap DM from the bot (`recap`, at `recap_hour`) | bot token; the person's `OMI_MATTERMOST_USER_<NAME>` |
 | FAITH | hold-to-ask only, live, not through the outbox | the person's `OMI_FAITH_<NAME>` |
 
 `<NAME>` is the person's name in capitals with anything but letters and
 digits made `_`.
+
+## Pendant firmware
+
+Once a day Omi reads BasedHardware's GitHub releases (`OMI_FIRMWARE_CHECK`,
+off to stop) and picks the newest full rollout for each model
+(`Omi_CV1_v…` for "Omi CV 1"). Devices shows "Update" when the pendant's
+firmware is older, with the OTA zip link. Updating is done on the phone with
+nRF Connect Device Manager; Omi never flashes the pendant.
 
 ## Audio kept
 
@@ -115,7 +146,8 @@ they are written down. Old audio is cleaned once a day.
   page).
 - **Radio Tower.** Omi has no desk there yet. Radio Tower refuses unknown
   desks, so it needs an `omi` desk added on its side first.
-- **Speaker names.** Transcripts don't say who spoke.
+- **Voices with a real model.** Voice labels and Only mine are tested with a
+  stand-in voice model only. Which Argos model to use is still open.
 - **The phone app has not run on a phone yet**, and its Kotlin has not been
   compiled in the cloud session (Maven Central rate limits). The server is
   fully tested with fakes.

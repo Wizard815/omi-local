@@ -26,7 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -45,6 +48,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.CookieManager
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,10 +82,83 @@ private fun permissions(): Array<String> = when {
 @Composable
 fun OmiScreen(settings: Settings) {
     var paired by remember { mutableStateOf(settings.paired) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Omi", style = MaterialTheme.typography.headlineMedium)
-        if (!paired) PairCard(settings) { paired = true } else PendantCard(settings) { paired = false }
+    var tab by remember { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        if (paired) TabRow(selectedTabIndex = tab) {
+            Tab(tab == 0, { tab = 0 }, text = { Text("Pendant") })
+            Tab(tab == 1, { tab = 1 }, text = { Text("Omi page") })
+        }
+        if (paired && tab == 1) OmiPage(settings.server)
+        else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Omi", style = MaterialTheme.typography.headlineMedium)
+            if (!paired) PairCard(settings) { paired = true } else PendantCard(settings) { paired = false }
+        }
     }
+}
+
+/**
+ * The Omi web page inside the app: Today, Calendar, Search, Settings, and
+ * House for admins. It signs in on its own (password or Authentik); the
+ * phone's device key is never a page login.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun OmiPage(server: String) {
+    AndroidView(factory = { ctx ->
+        WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            CookieManager.getInstance().setAcceptCookie(true)
+            webViewClient = WebViewClient() // links stay in the app (Authentik's sign-in too)
+            loadUrl(server)
+        }
+    }, modifier = Modifier.fillMaxSize())
+}
+
+/** Mute, light and mic gain on the pendant, and the buzz; saved for the person on the server too. */
+@Composable
+fun PendantSettingsCard(settings: Settings) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val s by AppState.status.collectAsState()
+    val scope = rememberCoroutineScope()
+    var muted by remember { mutableStateOf(settings.muted) }
+    var light by remember { mutableStateOf(if (settings.light >= 0) settings.light else maxOf(s.light, 50)) }
+    var gain by remember { mutableStateOf(if (settings.gain >= 0) settings.gain else maxOf(s.gain, 5)) }
+    var buzz by remember { mutableStateOf(settings.buzz) }
+    var note by remember { mutableStateOf("") }
+    fun save(field: String, value: Any) {
+        PendantService.apply(ctx)
+        scope.launch {
+            note = withContext(Dispatchers.IO) {
+                try {
+                    val r = Server({ settings.server }, { settings.key }).call("PUT", "/api/v1/pendant", JSONObject().put(field, value).toString().toByteArray())
+                    if (r.code == 200) "Saved" else Server.error(r)
+                } catch (e: Exception) { "Changed on the pendant. The Omi server isn't answering, so the page shows the old value." }
+            }
+        }
+    }
+    Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Pendant settings", style = MaterialTheme.typography.titleMedium)
+        if (s.connected && !s.hasSettings) Text("This pendant's firmware has no mute, light or gain settings. Update it from Devices on the Omi page.")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(muted, { muted = it; settings.muted = it; save("muted", it) }, Modifier.semantics { contentDescription = "Mute the microphone" })
+            Text(if (muted) "Microphone muted" else "Microphone on")
+        }
+        Text("Light brightness: $light%" + if (s.light >= 0 && s.light != light) " (pendant says ${s.light}%)" else "")
+        Slider(light.toFloat(), { light = it.toInt() }, valueRange = 0f..100f, steps = 9,
+            onValueChangeFinished = { settings.light = light; save("light", light) },
+            modifier = Modifier.semantics { contentDescription = "Light brightness" })
+        Text("Mic gain: $gain of 8" + if (s.gain >= 0 && s.gain != gain) " (pendant says ${s.gain})" else "")
+        Slider(gain.toFloat(), { gain = it.toInt() }, valueRange = 0f..8f, steps = 7,
+            onValueChangeFinished = { settings.gain = gain; save("gain", gain) },
+            modifier = Modifier.semantics { contentDescription = "Mic gain" })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(buzz, { buzz = it; settings.buzz = it; save("buzz", it) }, enabled = s.hasHaptic || !s.connected,
+                modifier = Modifier.semantics { contentDescription = "Buzz when an answer is ready" })
+            Text("Buzz the pendant when an answer is ready")
+        }
+        if (note.isNotEmpty()) Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    } }
 }
 
 @Composable
@@ -176,7 +258,22 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
                 }
             }
         }) { Text("End the conversation now") }
+        OutlinedButton({
+            scope.launch {
+                note = withContext(Dispatchers.IO) {
+                    try {
+                        val r = Server({ settings.server }, { settings.key }).call("POST", "/api/v1/mark", ByteArray(0))
+                        if (r.code != 200) Server.error(r) else {
+                            val on = JSONObject(r.body).optBoolean("marked")
+                            AppState.update { it.copy(marked = on) }
+                            if (on) "Marked talk started. It stays out of the day summary." else "Marked talk ended."
+                        }
+                    } catch (e: Exception) { "The Omi server isn't answering." }
+                }
+            }
+        }) { Text(if (s.marked) "End the marked talk" else "Start a marked talk") }
     } }
+    PendantSettingsCard(settings)
     if (s.answer.isNotEmpty()) Card { Column(Modifier.padding(16.dp)) {
         Text("Last answer", style = MaterialTheme.typography.titleMedium)
         Text(s.answer, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -187,7 +284,7 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     } }
     Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Buttons on the pendant", style = MaterialTheme.typography.titleMedium)
-        Text("Double tap: mark a moment. Hold: ask a question while holding; the answer is read out.")
+        Text("Tap: start or end a marked talk (kept apart from the day summary). Hold: ask a question while holding; the pendant buzzes and the answer is read out. Quiet timer, voices and everything else: the Omi page tab.")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(speak, { speak = it; settings.speakAnswers = it })
             Text("Read answers aloud")

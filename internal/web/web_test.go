@@ -208,6 +208,11 @@ func TestHTTP_KeysAndSessionsStayInTheirLane(t *testing.T) {
 			t.Fatalf("kid opened %s: %d", p, res.StatusCode)
 		}
 	}
+	for _, w := range []struct{ m, p string }{{"POST", "/api/people"}, {"PUT", fmt.Sprintf("/api/people/%d", r.Kid.ID)}, {"PUT", "/api/model-calls"}} {
+		if res := r.do(kid, w.m, w.p, map[string]any{"name": "x", "role": "admin", "on": false}, nil); res.StatusCode != 403 {
+			t.Fatalf("kid changed %s %s: %d", w.m, w.p, res.StatusCode)
+		}
+	}
 	if res := r.do(kid, "POST", "/api/pair-code", map[string]int64{"person": r.Wiz.ID}, nil); res.StatusCode != 403 {
 		t.Fatalf("kid paired for Wizard: %d", res.StatusCode)
 	}

@@ -27,6 +27,19 @@ class Settings(ctx: Context) {
     var speakAnswers: Boolean
         get() = p.getBoolean("speak", true)
         set(v) = p.edit().putBoolean("speak", v).apply()
+    // Pendant settings: -1 / unset means "leave the pendant's own".
+    var muted: Boolean
+        get() = p.getBoolean("muted", false)
+        set(v) = p.edit().putBoolean("muted", v).apply()
+    var light: Int
+        get() = p.getInt("light", -1)
+        set(v) = p.edit().putInt("light", v).apply()
+    var gain: Int
+        get() = p.getInt("gain", -1)
+        set(v) = p.edit().putInt("gain", v).apply()
+    var buzz: Boolean
+        get() = p.getBoolean("buzz", true)
+        set(v) = p.edit().putBoolean("buzz", v).apply()
     var lastAsk: Long
         get() = p.getLong("last_ask", 0)
         set(v) = p.edit().putLong("last_ask", v).apply()
