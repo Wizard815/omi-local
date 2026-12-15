@@ -25,5 +25,5 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # ubuntu-24.04 runners ship the Android SDK (ANDROID_HOME); setup-android@v3 fails on its 'tools' package
       - run: cd android && ./gradlew --no-daemon :core:test assembleDebug
