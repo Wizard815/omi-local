@@ -37,6 +37,7 @@ from fastapi import HTTPException
 # they use.
 from database import _client as firestore_client_module
 from database import redis_db
+from utils import authentik_login
 
 _LOCAL_ACCOUNTS_COLLECTION = 'local_login_accounts'
 _EMULATOR_TIMEOUT_SECONDS = 5.0
@@ -298,6 +299,13 @@ def authenticate_local_account(username: str, password: str, *, client_ip: str) 
             set_local_account(username, emulator_uid, password)
             _clear_rate_limit(client_ip=client_ip, username=username)
             return create_remote_login_token(emulator_uid)
+
+    if not password_ok and authentik_login.enabled():
+        # The house's one login: an Authentik password opens the mapped local account.
+        mapped = get_local_account(authentik_login.local_username_for(username))
+        if mapped is not None and authentik_login.check_password(username, password):
+            _clear_rate_limit(client_ip=client_ip, username=username)
+            return create_remote_login_token(mapped.uid)
 
     if not account or not password_ok:
         raise HTTPException(status_code=401, detail='Invalid username or password')

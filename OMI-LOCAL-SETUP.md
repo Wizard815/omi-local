@@ -341,6 +341,23 @@ Moving over from the old **Local network** login:
 - **New app build:** the login screen is a single form, and a leftover emulator
   session is signed out at startup.
 
+#### Sign in with your Authentik password (optional)
+
+The house's one login works in the app's username/password screen too. With
+`OMI_AUTHENTIK_URL` set, a password that isn't the local one is checked against
+Authentik's login flow (identification, then password) by the backend; on
+success the Authentik user opens the matching **existing** local account.
+
+```
+OMI_AUTHENTIK_URL=http://<authentik>:9000      # unset = off
+OMI_AUTHENTIK_USERS=blake=wizard               # Authentik name -> local username (else the same)
+OMI_AUTHENTIK_FLOW=default-authentication-flow # optional
+```
+
+- Nobody is created: seed the local account first (`seed_local_account.py`).
+- The local password keeps working. A flow that asks for more (MFA) fails here.
+- Every try is in Authentik's own log and login alerts. The app needs no update.
+
 ### Host tuning (October 2026)
 - A code edit no longer reinstalls every backend package: the Dockerfile installs from the lock
   first and copies the code after, and `omi-host/Dockerfile.dockerignore` keeps tests, scratch
