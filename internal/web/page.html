@@ -138,11 +138,13 @@ async function conversation(){
     M().innerHTML=`<button class="btn small" id="back">Back</button><h2 style="margin-top:12px">${esc(c.title||"Conversation")}${badge(c)}</h2>
      <p class="sub">${day(c.start)}, ${hm(c.start)} to ${hm(c.end)}${(r.tags||[]).map(t=>`<span class="badge">${esc(t.text)}</span>`).join("")}</p>
      ${c.why?`<p class="err">${esc(c.why)}</p>`:""}<div class="card">${esc(c.summary)||'<span class="empty">No summary yet.</span>'}</div>
+     ${c.title==="Nearby talk"?`<div class="card"><p>Omi set this aside because your voice wasn't heard in it (Only mine). If you were part of it, keep it and Omi sums it up as yours.</p><button class="btn primary" id="keep">This was me, keep it</button></div>`:""}
      <div class="row"><button class="btn" id="again">Summarize again</button><button class="btn danger" id="del">Delete this conversation</button></div>
      <h3>Transcript</h3><div class="card">${r.segments.map(s=>`<div class="seg"><time>${hm(s.start)}</time>${voiceOf(s,r.voices)}${esc(s.text)}
        ${s.has_audio?` <button class="btn small" data-a="${s.id}" aria-label="Play the audio from ${hm(s.start)}">Play</button>`:""}</div>`).join("")}</div>`;
     $("#back").onclick=()=>{view="today";render()};
     $("#again").onclick=async()=>{await api("POST",`/api/conversations/${id}/again`);toast("Summarizing again")};
+    if($("#keep"))$("#keep").onclick=async()=>{try{await api("POST",`/api/conversations/${id}/keep`);toast("Kept. Summing it up as yours.")}catch(e){toast(e.message)}};
     $("#del").onclick=async()=>{if(!confirm("Delete this conversation, its text and audio? This can't be undone."))return;await api("DELETE","/api/conversations/"+id);view="today";render()};
     M().querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>new Audio("/api/audio/"+b.dataset.a).play());
   }catch(e){fail(e)}
@@ -257,21 +259,31 @@ async function settings(){
      ${chk("rc",p.recap,"Send me an evening recap on Mattermost",l.mattermost,"Mattermost isn't set up for you")}
      <label>Recap hour (0 to 23)<input type="number" id="rh" min="0" max="23" value="${p.recap_hour||21}"></label>
      ${chk("ov",p.overseer??(me.person.role==="admin"),"Send my conversations to Overseer (house memory and training, redacted)",l.overseer,"Overseer isn't set up")}
-     <h3>Pendant</h3><p class="meta">The phone writes these to the pendant when it connects. You can change them in the app too.</p>
+     <h3>Pendant</h3><p class="meta">The phone writes these to the pendant when it connects. You can change them in the app too.
+      The stock pendant's light is blue when it's connected to the phone, red when it isn't, and green while charging. Its colour can't be changed from the app; its brightness can.</p>
+     <label>Pendant double tap<select id="dt"><option value="pause" ${p.double_tap!=="moment"?"selected":""}>Pause or resume recording</option><option value="moment" ${p.double_tap==="moment"?"selected":""}>Mark a moment</option></select></label>
      <label class="check"><input type="checkbox" role="switch" id="pm" ${pd.muted?"checked":""}> Mute the microphone</label>
      <label>Light brightness: <span id="plv">${pd.light??"pendant's own"}</span><input type="range" id="pl" min="0" max="100" step="5" value="${pd.light??50}"></label>
+     <label>Light while paused: <span id="ppv">${pd.paused_light??5}</span>% <input type="range" id="pp" min="0" max="100" step="5" value="${pd.paused_light??5}" aria-label="Light while paused"></label>
      <label>Mic gain (0 to 8): <span id="pgv">${pd.gain??"pendant's own"}</span><input type="range" id="pg" min="0" max="8" value="${pd.gain??6}"></label>
-     <label class="check"><input type="checkbox" id="pb" ${pd.buzz===false?"":"checked"}> Buzz the pendant when an answer is ready</label>
+     <label class="check"><input type="checkbox" id="pb" ${pd.buzz===false?"":"checked"}> Buzz the pendant: tap, pause, resume, question heard, answer ready</label>
+     <p class="meta">Buzzes: marked talk on 1 medium, off 1 short. Paused 2 short, recording again 1 long. Question heard 1 short, answer ready 2 medium.</p>
      <button class="btn primary">Save</button></form>
      <div class="card"><h3 style="margin-top:0">Voices</h3>${vv.on?(vv.voices.length?`<p class="meta">Voices Omi told apart in your conversations. Name them; mark yours as you.</p>`+vv.voices.map(v=>`<form class="row" data-voice="${v.id}">
        <input type="text" name="n" value="${esc(v.name)}" aria-label="Name for ${esc(v.name)}" style="max-width:220px"><label class="check" style="margin:0"><input type="checkbox" name="me" ${v.me?"checked":""}> This is me</label>
        <span class="meta">heard ${v.count} time${v.count===1?"":"s"}</span><button class="btn small">Save</button></form>`).join(""):`<p class="empty">No voices yet.</p>`)
+       +`<div id="train" style="margin-top:12px"><h4>Train my voice</h4><p class="meta">Wear the pendant, go somewhere quiet, press Start and read the text out loud. For three minutes everything the pendant hears is taken as your voice, so be alone.</p>
+         ${vv.training_until>Date.now()?`<p role="status">Training until ${hm(vv.training_until)}.</p><button class="btn" id="trstop">Stop training</button>`:`<button class="btn primary" id="trgo">Start training</button>`}<div id="trtext"></div></div>`
        :`<p class="meta">Voice labels are off. Set OMI_VOICE_MODEL to a speaker model in Argos to turn them on.</p>`}</div>
      <form id="pw" class="card"><h3 style="margin-top:0">Password</h3><label>New password (12 characters or more)<input type="password" id="np" autocomplete="new-password"></label><button class="btn">Change password</button></form>`;
+    if($("#trgo"))$("#trgo").onclick=async()=>{try{const r=await api("POST","/api/voices/train");$("#trgo").outerHTML=`<p role="status">Training until ${hm(r.training_until)}. Read this out loud:</p><blockquote class="card">${esc(r.read)}</blockquote><button class="btn" id="trstop">Stop training</button>`;$("#trstop").onclick=stopTr}catch(e){toast(e.message)}};
+    async function stopTr(){await api("POST","/api/voices/train",{stop:true});toast("Training stopped");settings()}
+    if($("#trstop"))$("#trstop").onclick=stopTr;
+    $("#pp").oninput=e=>{$("#ppv").textContent=e.target.value};
     let touched={};$("#pl").oninput=e=>{$("#plv").textContent=e.target.value;touched.l=1};$("#pg").oninput=e=>{$("#pgv").textContent=e.target.value;touched.g=1};
     $("#pf").onsubmit=async ev=>{ev.preventDefault();
-      const pend={...pd,muted:$("#pm").checked,buzz:$("#pb").checked};if(touched.l)pend.light=+$("#pl").value;if(touched.g)pend.gain=+$("#pg").value;
-      try{await api("PUT","/api/prefs",{...p,quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,auto_calendar:$("#ac").checked,only_mine:$("#om").checked,
+      const pend={...pd,muted:$("#pm").checked,buzz:$("#pb").checked,paused_light:+$("#pp").value};if(touched.l)pend.light=+$("#pl").value;if(touched.g)pend.gain=+$("#pg").value;
+      try{await api("PUT","/api/prefs",{...p,quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,auto_calendar:$("#ac").checked,only_mine:$("#om").checked,double_tap:$("#dt").value,
       wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked,pendant:pend});toast("Saved")}catch(e){toast(e.message)}};
     M().querySelectorAll("form[data-voice]").forEach(f=>f.onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/voices/"+f.dataset.voice,{name:f.n.value,me:f.me.checked});toast("Saved");settings()}catch(e){toast(e.message)}});
     $("#pw").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/password",{password:$("#np").value});toast("Password changed. Sign in again.");me=null;render()}catch(e){toast(e.message)}};

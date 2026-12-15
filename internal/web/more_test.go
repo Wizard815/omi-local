@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wizard815/omi-local/internal/audio"
+	"github.com/wizard815/omi-local/internal/fakes"
 	"github.com/wizard815/omi-local/internal/house"
 	"github.com/wizard815/omi-local/internal/store"
 )
@@ -124,5 +126,32 @@ func TestHTTP_PendantSettingsAndWidgets(t *testing.T) {
 	kid := r.client("Kid", "kid-password-123")
 	if res := r.do(kid, "GET", "/api/status", nil, nil); res.StatusCode != 403 {
 		t.Fatalf("members don't get the House page: %d", res.StatusCode)
+	}
+}
+
+func TestHTTP_PhoneAsksWithItsOwnMicOrTyping(t *testing.T) {
+	r := newRig(t)
+	wiz := r.client("Wizard", "wizard-password-1")
+	key := r.pairPhone(wiz, 0)
+	auth := map[string]string{"Authorization": "Bearer " + key}
+	var out struct{ Question, Answer, Via string }
+	res := r.do(nil, "POST", "/api/v1/ask", map[string]string{"question": "what did Ana say?"}, auth)
+	if res.StatusCode != 200 {
+		t.Fatalf("typed ask %d %s", res.StatusCode, read(res, nil))
+	}
+	read(res, &out)
+	if out.Question != "what did Ana say?" || out.Answer == "" || out.Via != "argos" {
+		t.Fatalf("typed ask %+v", out)
+	}
+	pend, _ := fakes.NewPendant()
+	defer pend.Close()
+	wav := audio.WAV(pend.PCM(4, 1500, 300))
+	res = r.do(nil, "POST", "/api/v1/ask", wav, map[string]string{"Authorization": "Bearer " + key, "Content-Type": "audio/wav"})
+	read(res, &out)
+	if res.StatusCode != 200 || out.Question != fakes.Lines[4] {
+		t.Fatalf("spoken ask %d %+v", res.StatusCode, out)
+	}
+	if res := r.do(wiz, "POST", "/api/v1/ask", map[string]string{"question": "x"}, nil); res.StatusCode != 401 {
+		t.Fatalf("page session used the phone route: %d", res.StatusCode)
 	}
 }

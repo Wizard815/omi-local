@@ -40,6 +40,12 @@ class Settings(ctx: Context) {
     var buzz: Boolean
         get() = p.getBoolean("buzz", true)
         set(v) = p.edit().putBoolean("buzz", v).apply()
+    var pausedLight: Int
+        get() = p.getInt("paused_light", 5)
+        set(v) = p.edit().putInt("paused_light", v).apply()
+    var doubleTap: String // "pause" or "moment", from the server
+        get() = p.getString("double_tap", "pause") ?: "pause"
+        set(v) = p.edit().putString("double_tap", v).apply()
     var lastAsk: Long
         get() = p.getLong("last_ask", 0)
         set(v) = p.edit().putLong("last_ask", v).apply()

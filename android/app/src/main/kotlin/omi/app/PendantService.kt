@@ -80,6 +80,10 @@ class PendantService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == PAUSE) {
+            ble.post { togglePause() }
+            return START_STICKY
+        }
         if (intent?.action == APPLY && gatt != null) {
             ble.post { applySettings() }
             return START_STICKY
@@ -282,11 +286,13 @@ class PendantService : Service() {
             if (r.code != 200) return
             val j = JSONObject(r.body)
             AppState.update { it.copy(marked = j.optBoolean("marked")) }
+            settings.doubleTap = j.optString("double_tap", "pause")
             val p = j.optJSONObject("pendant") ?: return
             if (p.has("muted")) settings.muted = p.getBoolean("muted")
             if (p.has("light")) settings.light = p.getInt("light")
             if (p.has("gain")) settings.gain = p.getInt("gain")
             if (p.has("buzz")) settings.buzz = p.getBoolean("buzz")
+            if (p.has("paused_light")) settings.pausedLight = p.getInt("paused_light")
             ble.post { applySettings() }
         } catch (e: Exception) {
             // keep the pendant's own settings
@@ -297,16 +303,36 @@ class PendantService : Service() {
     private fun applySettings() {
         if (gatt?.getService(Proto.SERVICE_SETTINGS) == null) return
         write(Proto.SERVICE_SETTINGS, Proto.MUTE, Proto.mute(settings.muted))
-        if (settings.light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.light))
+        // The stock light can't change colour, so paused shows as a dimmer light.
+        if (settings.muted) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.pausedLight))
+        else if (settings.light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.light))
         if (settings.gain >= 0) write(Proto.SERVICE_SETTINGS, Proto.GAIN, Proto.gain(settings.gain))
         read(Proto.SERVICE_SETTINGS, Proto.MUTE)
         read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
         read(Proto.SERVICE_SETTINGS, Proto.GAIN)
     }
 
-    /** A short buzz on the pendant (its vibration motor). */
-    private fun buzz(ms: Int) = ble.post {
-        if (settings.buzz) write(Proto.SERVICE_HAPTIC, Proto.HAPTIC, Proto.buzz(ms))
+    /** Buzzes on the pendant's vibration motor, one after another (ms each). */
+    private fun buzz(vararg ms: Int) {
+        if (!settings.buzz) return
+        var at = 0L
+        for (m in ms) {
+            ble.postDelayed({ write(Proto.SERVICE_HAPTIC, Proto.HAPTIC, Proto.buzz(m)) }, at)
+            at += m + 250L
+        }
+    }
+
+    /** Double tap (or the app's button): pause or resume recording. */
+    private fun togglePause() {
+        settings.muted = !settings.muted
+        applySettings()
+        AppState.update { it.copy(muted = settings.muted) }
+        if (settings.muted) buzz(100, 100) else buzz(500)
+        val muted = settings.muted
+        scope.launch {
+            try { server.call("PUT", "/api/v1/pendant", """{"muted":$muted}""".toByteArray()) } catch (e: Exception) { }
+        }
+        notifyStatus()
     }
 
     private fun battery(v: ByteArray) {
@@ -328,9 +354,13 @@ class PendantService : Service() {
                 val code = Proto.buttonCode(v)
                 if (code == Proto.BUTTON_RELEASE || code == Proto.BUTTON_LONG) flushBatch() // the question's audio goes now
                 events.add(Json.button(code, now))
-                if (code == Proto.BUTTON_TAP) {
-                    AppState.update { it.copy(marked = !it.marked) } // the server starts or ends a marked talk
-                    buzz(100)
+                when (code) {
+                    Proto.BUTTON_TAP -> {
+                        AppState.update { it.copy(marked = !it.marked) } // the server starts or ends a marked talk
+                        if (AppState.status.value.marked) buzz(300) else buzz(100)
+                    }
+                    Proto.BUTTON_DOUBLE -> if (settings.doubleTap != "moment") ble.post { togglePause() }
+                    Proto.BUTTON_RELEASE -> buzz(100) // listening for a question
                 }
                 scope.launch { sendEvents() }
             }
@@ -388,9 +418,10 @@ class PendantService : Service() {
                     val st = a.getString("status")
                     if (st != "answered" && st != "failed") break // wait for this one, in order
                     settings.lastAsk = a.getLong("id")
+                    if (a.optString("device") == "phone") continue // the assistant screen speaks its own
                     val text = a.getString("answer")
                     AppState.update { it.copy(answer = text) }
-                    if (st == "answered") buzz(300)
+                    if (st == "answered") buzz(300, 300)
                     if (settings.speakAnswers) tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "ask-${a.getLong("id")}")
                 }
             } catch (e: Exception) {
@@ -424,7 +455,7 @@ class PendantService : Service() {
 
     private fun notifyStatus() {
         val s = AppState.status.value
-        val text = s.pendant + if (s.battery >= 0) ", battery ${s.battery}%" else ""
+        val text = (if (s.connected && s.muted) "Paused" else s.pendant) + if (s.battery >= 0) ", battery ${s.battery}%" else ""
         getSystemService(NotificationManager::class.java).notify(1, notification(text))
     }
 
@@ -432,6 +463,12 @@ class PendantService : Service() {
         const val CHANNEL = "pendant"
         const val STOP = "omi.STOP"
         const val APPLY = "omi.APPLY"
+        const val PAUSE = "omi.PAUSE"
+
+        /** Pauses or resumes recording, like a double tap. */
+        fun togglePause(ctx: Context) {
+            ctx.startService(Intent(ctx, PendantService::class.java).setAction(PAUSE))
+        }
 
         /** Writes changed pendant settings, if the service is running. */
         fun apply(ctx: Context) {

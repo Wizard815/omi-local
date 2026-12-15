@@ -125,6 +125,7 @@ fun PendantSettingsCard(settings: Settings) {
     var light by remember { mutableStateOf(if (settings.light >= 0) settings.light else maxOf(s.light, 50)) }
     var gain by remember { mutableStateOf(if (settings.gain >= 0) settings.gain else maxOf(s.gain, 5)) }
     var buzz by remember { mutableStateOf(settings.buzz) }
+    var paused by remember { mutableStateOf(settings.pausedLight) }
     var note by remember { mutableStateOf("") }
     fun save(field: String, value: Any) {
         PendantService.apply(ctx)
@@ -148,6 +149,10 @@ fun PendantSettingsCard(settings: Settings) {
         Slider(light.toFloat(), { light = it.toInt() }, valueRange = 0f..100f, steps = 9,
             onValueChangeFinished = { settings.light = light; save("light", light) },
             modifier = Modifier.semantics { contentDescription = "Light brightness" })
+        Text("Light while paused: $paused% (the stock light can't change colour: blue is connected, red not, green charging)")
+        Slider(paused.toFloat(), { paused = it.toInt() }, valueRange = 0f..100f, steps = 19,
+            onValueChangeFinished = { settings.pausedLight = paused; save("paused_light", paused) },
+            modifier = Modifier.semantics { contentDescription = "Light while paused" })
         Text("Mic gain: $gain of 8" + if (s.gain >= 0 && s.gain != gain) " (pendant says ${s.gain})" else "")
         Slider(gain.toFloat(), { gain = it.toInt() }, valueRange = 0f..8f, steps = 7,
             onValueChangeFinished = { settings.gain = gain; save("gain", gain) },
@@ -155,7 +160,7 @@ fun PendantSettingsCard(settings: Settings) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(buzz, { buzz = it; settings.buzz = it; save("buzz", it) }, enabled = s.hasHaptic || !s.connected,
                 modifier = Modifier.semantics { contentDescription = "Buzz when an answer is ready" })
-            Text("Buzz the pendant when an answer is ready")
+            Text("Buzz the pendant for taps, pause, questions and answers")
         }
         if (note.isNotEmpty()) Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } }
@@ -272,6 +277,10 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
                 }
             }
         }) { Text(if (s.marked) "End the marked talk" else "Start a marked talk") }
+        OutlinedButton({ PendantService.togglePause(ctx) }, enabled = s.connected) {
+            Text(if (s.muted) "Resume recording" else "Pause recording")
+        }
+        Button({ ctx.startActivity(android.content.Intent(ctx, AssistActivity::class.java)) }) { Text("Ask Omi") }
     } }
     PendantSettingsCard(settings)
     if (s.answer.isNotEmpty()) Card { Column(Modifier.padding(16.dp)) {
@@ -284,7 +293,8 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     } }
     Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Buttons on the pendant", style = MaterialTheme.typography.titleMedium)
-        Text("Tap: start or end a marked talk (kept apart from the day summary). Hold: ask a question while holding; the pendant buzzes and the answer is read out. Quiet timer, voices and everything else: the Omi page tab.")
+        Text("Tap: start or end a marked talk (kept apart from the day summary). Double tap: pause or resume recording (the light dims while paused). Hold about a second and let go: ask a question, then speak; it ends when you pause. Holding 3 seconds turns the pendant off. Quiet timer, voices and everything else: the Omi page tab.")
+        Text("Make Omi your phone's assistant: Settings, Apps, Default apps, Digital assistant app, Omi. Then the assist gesture opens Ask Omi.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(speak, { speak = it; settings.speakAnswers = it })
             Text("Read answers aloud")

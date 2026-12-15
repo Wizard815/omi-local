@@ -36,7 +36,10 @@ type Pendant struct {
 	Muted *bool `json:"muted,omitempty"`
 	Light *int  `json:"light,omitempty"` // LED brightness 0-100
 	Gain  *int  `json:"gain,omitempty"`  // mic gain 0-8
-	Buzz  *bool `json:"buzz,omitempty"`  // buzz when a hold-to-ask answer is ready (default on)
+	Buzz  *bool `json:"buzz,omitempty"`  // buzz patterns for taps, pause and answers (default on)
+	// PausedLight is the light while paused (muted), 0-100; stock firmware
+	// can't change the light's colour, only its brightness. Default 5.
+	PausedLight *int `json:"paused_light,omitempty"`
 }
 
 // Check keeps pendant values in the firmware's ranges.
@@ -50,6 +53,9 @@ func (p *Pendant) Check() error {
 	if p.Gain != nil && (*p.Gain < 0 || *p.Gain > 8) {
 		return errors.New("mic gain is 0 to 8")
 	}
+	if p.PausedLight != nil && (*p.PausedLight < 0 || *p.PausedLight > 100) {
+		return errors.New("paused light is 0 to 100")
+	}
 	return nil
 }
 
@@ -60,6 +66,7 @@ type Prefs struct {
 	AutoTasks    bool     `json:"auto_tasks,omitempty"`    // add action items to ALLGlance without a tap
 	AutoCalendar bool     `json:"auto_calendar,omitempty"` // put heard events on the ALLGlance calendar without a tap
 	Wiki         bool     `json:"wiki,omitempty"`          // each summary into the person's wiki folder
+	DoubleTap    string   `json:"double_tap,omitempty"`    // "pause" (default) or "moment"
 	OnlyMine     bool     `json:"only_mine,omitempty"`     // talk where "Me" never speaks is set aside: no memories, plans or links
 	Recap        bool     `json:"recap,omitempty"`         // evening recap by Mattermost DM
 	RecapHour    int      `json:"recap_hour,omitempty"`    // 21 by default

@@ -137,7 +137,7 @@ func (h *House) Summarize(ctx context.Context, c store.Conversation) error {
 	words := len(strings.Fields(plain(segs)))
 	day := time.UnixMilli(c.Start).In(h.Cfg.Loc)
 	me, heardMe, labeled := h.wearer(ctx, c.Person, segs)
-	if labeled && !heardMe && h.prefs(ctx, c.Person).OnlyMine {
+	if labeled && !heardMe && h.prefs(ctx, c.Person).OnlyMine && !h.Kept(ctx, c.ID) {
 		// Talk nearby that the wearer never joined: kept, but nothing about it
 		// becomes a memory, plan, to-do, wiki page or day summary.
 		return h.setAside(ctx, c, segs, asOf)

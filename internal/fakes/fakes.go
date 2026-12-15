@@ -48,13 +48,15 @@ func NewPendant() (*Pendant, error) {
 func (p *Pendant) Close() { p.enc.Close() }
 
 // Say returns packets for line i (ms long), followed by `quiet` ms of room noise.
-func (p *Pendant) Say(i, ms, quiet int) [][]byte {
+func (p *Pendant) Say(i, ms, quiet int) [][]byte { return p.Packets(p.PCM(i, ms, quiet)) }
+
+// PCM is line i as raw 16 kHz audio (a phone microphone, say).
+func (p *Pendant) PCM(i, ms, quiet int) []int16 {
 	var pcm []int16
 	for n := 0; n < ms*16; n++ {
 		pcm = append(pcm, int16(7000*math.Sin(2*math.Pi*freq(i)*float64(n)/16000)))
 	}
-	pcm = append(pcm, Quiet(quiet)...)
-	return p.Packets(pcm)
+	return append(pcm, Quiet(quiet)...)
 }
 
 // Quiet is room noise.

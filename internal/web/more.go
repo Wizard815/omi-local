@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -21,6 +22,10 @@ func (s *Server) moreRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/day/summary", s.page(s.writeDay))
 	m.HandleFunc("GET /api/voices", s.page(s.voices))
 	m.HandleFunc("PUT /api/voices/{id}", s.page(s.nameVoice))
+	m.HandleFunc("POST /api/voices/train", s.page(s.trainVoice))
+	m.HandleFunc("POST /api/v1/voices/train", s.device(s.trainVoice))
+	m.HandleFunc("POST /api/conversations/{id}/keep", s.page(s.keepConv))
+	m.HandleFunc("POST /api/v1/ask", s.device(s.phoneAsk))
 	m.HandleFunc("POST /api/mark", s.page(s.mark))
 
 	m.HandleFunc("GET /api/v1/glance", s.device(s.glance))
@@ -196,7 +201,52 @@ func (s *Server) voices(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		v = []store.Voice{}
 	}
-	writeJSON(w, 200, map[string]any{"voices": v, "on": s.H.Argos.Voice != ""})
+	writeJSON(w, 200, map[string]any{"voices": v, "on": s.H.Argos.Voice != "",
+		"training_until": s.H.TrainingUntil(r.Context(), person(r).ID)})
+}
+
+// trainVoice starts (or with {"stop":true} ends) the person's voice training.
+func (s *Server) trainVoice(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Stop bool }
+	readJSONOptional(r, &in)
+	ctx, p := r.Context(), person(r)
+	if s.H.Argos.Voice == "" {
+		fail(w, 400, "Voice labels are off. Set OMI_VOICE_MODEL (Argos's speaker-embed) first")
+		return
+	}
+	if in.Stop {
+		s.H.StopTraining(ctx, p.ID)
+		writeJSON(w, 200, map[string]any{"training_until": 0})
+		return
+	}
+	until, err := s.H.TrainVoice(ctx, p.ID)
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"training_until": until, "read": trainingText})
+}
+
+// trainingText is read aloud while training: about a minute, varied sounds.
+const trainingText = "Omi, this is my voice. I'm reading this so you can tell me apart from the people around me. " +
+	"The quick brown fox jumps over the lazy dog. A warm breeze moved through the pines by the lake. " +
+	"Pack my box with five dozen liquor jugs. We should check the truck, the garden, and the server before the weekend. " +
+	"My favourite things are good coffee, long drives, and a quiet house in the morning. " +
+	"Numbers too: one, two, three, four, five, six, seven, eight, nine, ten. " +
+	"That's all for now. Thanks, Omi."
+
+func (s *Server) keepConv(w http.ResponseWriter, r *http.Request) {
+	c, err := s.DB.Conversation(r.Context(), idOf(r), person(r).ID)
+	if err != nil {
+		fail(w, 404, "No such conversation")
+		return
+	}
+	if err := s.H.Keep(r.Context(), c.ID); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	go s.H.Tick(context.WithoutCancel(r.Context()), time.Now())
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) nameVoice(w http.ResponseWriter, r *http.Request) {
@@ -305,6 +355,9 @@ func (s *Server) setPendant(w http.ResponseWriter, r *http.Request) {
 	if in.Buzz != nil {
 		pr.Pendant.Buzz = in.Buzz
 	}
+	if in.PausedLight != nil {
+		pr.Pendant.PausedLight = in.PausedLight
+	}
 	if err := s.savePrefs(ctx, p, pr); err != nil {
 		fail(w, 500, err.Error())
 		return
@@ -321,4 +374,48 @@ func (s *Server) voiceMap(ctx context.Context, person int64) map[int64]string {
 		}
 	}
 	return out
+}
+
+// phoneAsk is the phone's own ask (the assistant button, or typing): a WAV
+// from the phone's microphone, or {"question": "..."}. Same answer path as
+// the pendant: FAITH with the person's own token, else Argos on their notes.
+func (s *Server) phoneAsk(w http.ResponseWriter, r *http.Request) {
+	ctx, p := r.Context(), person(r)
+	var q string
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "audio/") {
+		wav, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20)) // about two minutes
+		if err != nil || len(wav) < 44+16*2*300 {
+			fail(w, 400, "I didn't hear a question")
+			return
+		}
+		q, err = s.H.Argos.Transcribe(ctx, wav, "high")
+		if err != nil {
+			fail(w, 502, "I couldn't write the question down: "+err.Error())
+			return
+		}
+	} else {
+		var in struct{ Question string }
+		if !readJSON(w, r, &in) {
+			return
+		}
+		q = in.Question
+	}
+	q = strings.TrimSpace(q)
+	if q == "" {
+		fail(w, 400, "I didn't hear a question")
+		return
+	}
+	id, _ := s.DB.StartAsk(ctx, p.ID, "phone", time.Now().UnixMilli())
+	a := store.Ask{ID: id, End: time.Now().UnixMilli(), Question: q, Status: "thinking"}
+	s.DB.UpdateAsk(ctx, a)
+	ans, via, err := s.H.Ask(ctx, p.ID, q)
+	if err != nil {
+		a.Status, a.Answer = "failed", "No answer: "+err.Error()
+		s.DB.UpdateAsk(ctx, a)
+		fail(w, 502, a.Answer)
+		return
+	}
+	a.Answer, a.Via, a.Status = ans, via, "answered"
+	s.DB.UpdateAsk(ctx, a)
+	writeJSON(w, 200, map[string]any{"id": id, "question": q, "answer": ans, "via": via})
 }

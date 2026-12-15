@@ -60,7 +60,7 @@ func main() {
 		serve(db, data)
 	case "person":
 		if len(args) < 2 {
-			log.Fatal("usage: omi person NAME [admin]")
+			log.Fatal("usage: omi person NAME [admin|member] [AUTHENTIK_USERNAME]")
 		}
 		role := "member"
 		if len(args) > 2 && args[2] == "admin" {
@@ -70,7 +70,25 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Printf("Added %s (%s). Set a password: omi passwd %s\n", p.Name, p.Role, p.Name)
+		if len(args) > 3 {
+			if err := db.SetAuthentik(ctx, p.ID, args[3]); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("Linked to Authentik user %s.\n", args[3])
+		}
+		fmt.Printf("Added %s (%s). Set a password (optional with Authentik): omi passwd %s\n", p.Name, p.Role, p.Name)
+	case "authentik":
+		if len(args) < 3 {
+			log.Fatal("usage: omi authentik NAME AUTHENTIK_USERNAME   (\"\" removes the link)")
+		}
+		p, err := db.PersonByName(ctx, args[1])
+		if err != nil {
+			log.Fatalf("no person %q: add them with omi person", args[1])
+		}
+		if err := db.SetAuthentik(ctx, p.ID, args[2]); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("%s now signs in as Authentik user %q.\n", p.Name, args[2])
 	case "passwd":
 		if len(args) < 2 {
 			log.Fatal("usage: omi passwd NAME   (the password is read from stdin)")
@@ -99,11 +117,20 @@ func main() {
 		}
 		fmt.Println(k)
 	default:
-		log.Fatalf("unknown command %q (serve, person, passwd, key)", args[0])
+		log.Fatalf("unknown command %q (serve, person, authentik, passwd, key)", args[0])
 	}
 }
 
 func serve(db *store.DB, data string) {
+	if spec := env("OMI_PEOPLE", ""); spec != "" {
+		did, err := db.EnsurePeople(context.Background(), spec)
+		for _, d := range did {
+			log.Printf("omi: OMI_PEOPLE: %s", d)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	loc := time.Local
 	if tz := env("TZ", ""); tz != "" {
 		if l, err := time.LoadLocation(tz); err == nil {
@@ -114,7 +141,7 @@ func serve(db *store.DB, data string) {
 		ModelsOff: env("OMI_MODEL_CALLS", "on") == "off", Secure: env("OMI_SECURE_COOKIES", "") == "on"}
 	ac := &argos.Client{URL: env("OMI_ARGOS_URL", "http://argos:8080/v1"), Key: env("OMI_ARGOS_KEY", ""),
 		STT: env("OMI_STT_MODEL", "whisper-1"), Chat: env("OMI_MODEL", "omi"), Embed: env("OMI_EMBED_MODEL", "omi-embed"),
-		Voice: env("OMI_VOICE_MODEL", ""), On: srv.ModelsOn}
+		Voice: offIs(env("OMI_VOICE_MODEL", "speaker-embed")), On: srv.ModelsOn}
 	if ac.Embed == "off" {
 		ac.Embed = ""
 	}
@@ -152,4 +179,12 @@ func serve(db *store.DB, data string) {
 	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+// offIs turns "off" into "".
+func offIs(v string) string {
+	if v == "off" {
+		return ""
+	}
+	return v
 }

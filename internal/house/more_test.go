@@ -312,3 +312,49 @@ func TestHouse_OnlyMineSetsAsideTalkTheWearerNeverJoined(t *testing.T) {
 		t.Fatalf("with Only mine off: %q", again.Title)
 	}
 }
+
+// Train my voice: what the pendant hears in the window is "Me", and later
+// talk in that voice is matched to it; "This was me" undoes a set-aside.
+func TestHouse_TrainMyVoiceAndKeepSetAsideTalk(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.H.Argos.Voice = "speaker-embed"
+	w.DB.SetPrefs(ctx, w.Wiz.ID, `{"only_mine":true}`)
+	w.clock = time.Now().UnixMilli()
+	if _, err := w.H.TrainVoice(ctx, w.Wiz.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.say(t, w.Wiz.ID, "p", 1, 1500, 1200) // Wizard reads aloud (voice B in the fake)
+	w.say(t, w.Wiz.ID, "p", 3, 1500, 1200)
+	w.H.StopTraining(ctx, w.Wiz.ID)
+	vs, _ := w.DB.Voices(ctx, w.Wiz.ID)
+	if len(vs) != 1 || !vs[0].Me || vs[0].Name != "Me" || vs[0].Count < 2 {
+		t.Fatalf("trained voices %+v", vs)
+	}
+	if w.H.TrainingUntil(ctx, w.Wiz.ID) != 0 {
+		t.Fatal("training still on")
+	}
+	w.clock += 5 * 60_000
+	w.say(t, w.Wiz.ID, "p", 0, 1500, 1200) // later: only someone else (voice A)
+	w.say(t, w.Wiz.ID, "p", 2, 1500, 1200)
+	w.H.Tick(ctx, w.later(10))
+	convs, _ := w.DB.Conversations(ctx, w.Wiz.ID, 0, 1<<62, 10)
+	var nearby store.Conversation
+	for _, c := range convs {
+		if c.Title == NearbyTitle {
+			nearby = c
+		}
+	}
+	if nearby.ID == 0 {
+		t.Fatalf("talk without Wizard's voice wasn't set aside: %+v", convs)
+	}
+	// "This was me": Omi missed it, so it's summed up as usual
+	if err := w.H.Keep(ctx, nearby.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.H.Tick(ctx, w.later(11))
+	again, _ := w.DB.Conversation(ctx, nearby.ID, 0)
+	if again.Title == NearbyTitle || again.Status != "done" {
+		t.Fatalf("kept conversation %+v", again)
+	}
+}

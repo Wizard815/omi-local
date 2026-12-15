@@ -74,3 +74,22 @@ func TestStore_OutboxBacksOffAndGivesUp(t *testing.T) {
 		t.Fatal("after 48 tries the item is dropped")
 	}
 }
+
+func TestStore_PeopleFromConfigLinkAuthentik(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	did, err := d.EnsurePeople(ctx, "Wizard:admin:wizard815, Kid::kiddo ,Guest")
+	if err != nil || len(did) != 5 {
+		t.Fatalf("%v %v", did, err)
+	}
+	p, err := d.PersonByAuthentik(ctx, "WIZARD815")
+	if err != nil || p.Name != "Wizard" || p.Role != "admin" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if did, _ := d.EnsurePeople(ctx, "Wizard:admin:wizard815"); len(did) != 0 {
+		t.Fatalf("second start changed things: %v", did)
+	}
+	if _, err := d.EnsurePeople(ctx, "Guest::kiddo"); err == nil {
+		t.Fatal("one Authentik user can't be two people")
+	}
+}

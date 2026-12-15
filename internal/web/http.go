@@ -491,7 +491,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	_, markErr := s.DB.OpenMark(r.Context(), p.ID)
 	writeJSON(w, 200, map[string]any{"person": p, "devices": devs, "links": s.H.Links.Status(p.Name),
-		"model_calls": s.modelsOn(r.Context()), "pendant": pr.Pendant, "quiet_min": quiet, "marked": markErr == nil})
+		"model_calls": s.modelsOn(r.Context()), "pendant": pr.Pendant, "quiet_min": quiet, "marked": markErr == nil,
+		"double_tap": map[bool]string{true: "moment", false: "pause"}[pr.DoubleTap == "moment"]})
 }
 
 // ---- page ----
@@ -698,6 +699,10 @@ func (s *Server) setPrefs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
+	if in.DoubleTap != "" && in.DoubleTap != "pause" && in.DoubleTap != "moment" {
+		fail(w, 400, "double tap is pause or moment")
+		return
+	}
 	if err := s.savePrefs(r.Context(), person(r), in); err != nil {
 		fail(w, 500, err.Error())
 		return
@@ -874,4 +879,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"model_calls": s.modelsOn(ctx), "argos": a.URL != "", "argos_url": a.URL, "argos_up": a.Ping(ctx),
 		"models": map[string]string{"speech": a.STT, "chat": a.Chat, "embed": a.Embed, "voice": a.Voice},
 		"queue":  s.DB.Queue(ctx), "firmware": s.H.FW.Status()})
+}
+
+// readJSONOptional reads a small JSON body if there is one.
+func readJSONOptional(r *http.Request, v any) {
+	if r.Body != nil {
+		json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(v)
+	}
 }

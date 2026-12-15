@@ -147,7 +147,7 @@ func TestHTTP_PhonePairsAndUploads(t *testing.T) {
 	res := r.do(nil, "POST", "/api/v1/events", map[string]any{"device": "pendant-AA", "events": []any{
 		map[string]any{"type": "battery", "level": 81}, map[string]any{"type": "info", "firmware": "3.0.8"},
 		map[string]any{"type": "button", "code": 2, "at": start + 500}}}, auth)
-	if res.StatusCode != 200 || !strings.Contains(read(res, nil), "moment") {
+	if res.StatusCode != 200 || !strings.Contains(read(res, nil), "pause") {
 		t.Fatal("events")
 	}
 	r.S.H.Wait()

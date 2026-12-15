@@ -407,3 +407,40 @@ func (d *DB) DropKey(ctx context.Context, prefix string, person int64) error {
 	}
 	return nil
 }
+
+// EnsurePeople applies OMI_PEOPLE: "Name:role:authentik,…" (role and
+// authentik optional). Missing people are added; an existing person's
+// Authentik link is set when one is given. Roles of existing people are left
+// alone, so the page stays in charge of them. It returns what it changed.
+func (d *DB) EnsurePeople(ctx context.Context, spec string) ([]string, error) {
+	var did []string
+	for _, item := range strings.Split(spec, ",") {
+		parts := strings.Split(strings.TrimSpace(item), ":")
+		name := strings.TrimSpace(parts[0])
+		if name == "" {
+			continue
+		}
+		role := "member"
+		if len(parts) > 1 && strings.TrimSpace(parts[1]) == "admin" {
+			role = "admin"
+		}
+		ak := ""
+		if len(parts) > 2 {
+			ak = strings.TrimSpace(parts[2])
+		}
+		p, err := d.PersonByName(ctx, name)
+		if err != nil {
+			if p, err = d.AddPerson(ctx, name, role); err != nil {
+				return did, fmt.Errorf("OMI_PEOPLE %s: %w", name, err)
+			}
+			did = append(did, "added "+name+" ("+role+")")
+		}
+		if ak != "" && !strings.EqualFold(p.Authentik, ak) {
+			if err := d.SetAuthentik(ctx, p.ID, ak); err != nil {
+				return did, fmt.Errorf("OMI_PEOPLE %s: %w", name, err)
+			}
+			did = append(did, "linked "+name+" to Authentik user "+ak)
+		}
+	}
+	return did, nil
+}

@@ -14,9 +14,13 @@ import (
 	"github.com/wizard815/omi-local/internal/store"
 )
 
-// Button handles a pendant button code at phone time `at` (unix ms):
-// double tap marks a moment, a long press starts a question that ends on
-// release (or after AskMax), and the question goes to FAITH or Argos.
+// Button handles a pendant button code at phone time `at` (unix ms). Stock
+// firmware sends tap, double tap and release (after a hold of 0.3 to 3 s; 3 s
+// turns the pendant off). Tap starts or ends a marked talk. Double tap pauses
+// or resumes recording (the phone mutes the pendant; the server only notes
+// it), or marks a moment when the person chose that. A short hold asks a
+// question: what is said next, up to a pause. Firmware that sends press or
+// long press gets a true hold-to-ask (the question is the hold).
 func (h *House) Button(ctx context.Context, person int64, device string, code int, at int64) (string, error) {
 	h.mu.Lock()
 	st := h.streams[device]
@@ -28,7 +32,10 @@ func (h *House) Button(ctx context.Context, person int64, device string, code in
 	case omi.ButtonTap:
 		return h.ToggleMark(ctx, person, at)
 	case omi.ButtonDoubleTap:
-		return "moment", h.DB.AddMoment(ctx, person, at, "")
+		if h.prefs(ctx, person).DoubleTap == "moment" {
+			return "moment", h.DB.AddMoment(ctx, person, at, "")
+		}
+		return "pause", nil // the phone mutes or unmutes the pendant
 	case omi.ButtonPress:
 		if st != nil {
 			h.mu.Lock()
@@ -41,21 +48,53 @@ func (h *House) Button(ctx context.Context, person int64, device string, code in
 			return "", nil // already listening
 		}
 		start := at
-		if st != nil && st.press > 0 && at-st.press < 5000 {
-			start = st.press
+		if st != nil {
+			h.mu.Lock()
+			if st.press > 0 && at-st.press < 5000 {
+				start = st.press
+			}
+			st.press = 0
+			h.mu.Unlock()
 		}
 		_, err := h.DB.StartAsk(ctx, person, device, start)
 		return "listening", err
 	case omi.ButtonRelease:
 		a, err := h.DB.ListeningAsk(ctx, person, device)
-		if err != nil {
-			return "", nil
+		if err == nil && a.Via != voiceAsk {
+			a.End = at
+			a.Status = "listening"
+			h.DB.UpdateAsk(ctx, a)
+			h.checkAsks(ctx, person, device, h.streamAt(device), time.Now())
+			return "thinking", nil
 		}
-		a.End = at
-		a.Status = "listening"
-		h.DB.UpdateAsk(ctx, a)
-		h.checkAsks(ctx, person, device, h.streamAt(device), time.Now())
-		return "thinking", nil
+		var press int64
+		if st != nil {
+			h.mu.Lock()
+			press, st.press = st.press, 0
+			h.mu.Unlock()
+		}
+		if press > 0 && at-press < h.Cfg.AskMax.Milliseconds() {
+			// firmware that says when the button went down: the question is the hold
+			id, err := h.DB.StartAsk(ctx, person, device, press)
+			if err != nil {
+				return "", err
+			}
+			h.DB.UpdateAsk(ctx, store.Ask{ID: id, End: at, Status: "listening"})
+			h.checkAsks(ctx, person, device, h.streamAt(device), time.Now())
+			return "thinking", nil
+		}
+		if err == nil {
+			return "", nil // already listening for a question
+		}
+		// Stock firmware: a short hold sends only the release (holding 3 s
+		// turns the pendant off). The question is what is said next, up to a
+		// pause.
+		id, err := h.DB.StartAsk(ctx, person, device, at)
+		if err != nil {
+			return "", err
+		}
+		h.DB.UpdateAsk(ctx, store.Ask{ID: id, Via: voiceAsk, Status: "listening"})
+		return "listening", nil
 	}
 	return "", nil
 }
@@ -76,6 +115,15 @@ func (h *House) checkAsks(ctx context.Context, person int64, device string, audi
 		return
 	}
 	end := a.End
+	if end == 0 && a.Via == voiceAsk {
+		h.mu.Lock()
+		var pcm []int16
+		if st := h.streams[device]; st != nil {
+			pcm = st.window(a.Start, audioAt)
+		}
+		h.mu.Unlock()
+		end = spokenEnd(pcm, a.Start, audioAt)
+	}
 	if end == 0 && audioAt >= a.Start+h.Cfg.AskMax.Milliseconds() {
 		end = a.Start + h.Cfg.AskMax.Milliseconds()
 	}
@@ -98,6 +146,47 @@ func (h *House) checkAsks(ctx context.Context, person int64, device string, audi
 	a.End, a.Status = end, "thinking"
 	h.DB.UpdateAsk(ctx, a)
 	go h.answer(context.WithoutCancel(ctx), a, pcm)
+}
+
+// voiceAsk marks an ask that ends when the person stops talking.
+const voiceAsk = "voice"
+
+// spokenEnd finds where a question spoken after a button press ends: the
+// first 1.5 s pause after speech began. Nothing said in 8 s ends it too
+// (the answer is then "I didn't hear a question"). 0 means not yet.
+func spokenEnd(pcm []int16, start, audioAt int64) int64 {
+	const frame = 1600 // 100 ms at 16 kHz
+	n := len(pcm) / frame
+	if n == 0 {
+		return 0
+	}
+	levels := make([]float64, n)
+	for i := range levels {
+		levels[i] = audio.RMS(pcm[i*frame : (i+1)*frame])
+	}
+	sorted := append([]float64(nil), levels...)
+	sort.Float64s(sorted)
+	floor := sorted[n/5]
+	thr := max(300, 3*floor)
+	first, last := -1, -1
+	for i, l := range levels {
+		if l > thr {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	heard := int64(n) * 100 // ms of audio looked at
+	switch {
+	case first < 0 && heard >= 8000:
+		return start + 8000
+	case first < 0:
+		return 0
+	case heard-int64(last+1)*100 >= 1500:
+		return start + int64(last+1)*100 + 300
+	}
+	return 0
 }
 
 func (h *House) finishStaleAsks(ctx context.Context, now time.Time) {

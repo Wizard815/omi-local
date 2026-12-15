@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/wizard815/omi-local/internal/store"
 )
@@ -37,7 +38,12 @@ func (h *House) labelVoice(ctx context.Context, person int64, device string, sta
 	}
 	h.voiceMu.Lock() // two pieces at once mustn't both start "Voice 3"
 	defer h.voiceMu.Unlock()
-	id, err := h.matchVoice(ctx, person, vec)
+	var id int64
+	if h.Training(ctx, person, start) {
+		id, err = h.trainMe(ctx, person, vec)
+	} else {
+		id, err = h.matchVoice(ctx, person, vec)
+	}
 	if err != nil {
 		log.Printf("omi: voice: %v", err)
 		return
@@ -115,4 +121,70 @@ func (h *House) setAside(ctx context.Context, c store.Conversation, segs []store
 	_, err := h.DB.Summarized(ctx, c.ID, asOf, NearbyTitle,
 		"Other people talking near you. You didn't speak, so nothing from it was kept as yours.", "[]", nil)
 	return err
+}
+
+// Voice training: for a few minutes after the person presses Train my voice,
+// every piece their pendant hears is taken as their own voice ("Me"). They
+// read the text on the page out loud, alone.
+
+const trainFor = 3 * time.Minute
+
+// TrainVoice starts a training window from now; it returns when it ends.
+func (h *House) TrainVoice(ctx context.Context, person int64) (int64, error) {
+	from := time.Now().UnixMilli()
+	to := from + trainFor.Milliseconds()
+	return to, h.DB.SetSetting(ctx, fmt.Sprintf("train_%d", person), fmt.Sprintf("%d,%d", from, to))
+}
+
+// StopTraining ends the window now.
+func (h *House) StopTraining(ctx context.Context, person int64) error {
+	return h.DB.SetSetting(ctx, fmt.Sprintf("train_%d", person), "")
+}
+
+// TrainingUntil is when the person's training window ends (0 = none).
+func (h *House) TrainingUntil(ctx context.Context, person int64) int64 {
+	var from, to int64
+	fmt.Sscanf(h.DB.Setting(ctx, fmt.Sprintf("train_%d", person)), "%d,%d", &from, &to)
+	if to < time.Now().UnixMilli() {
+		return 0
+	}
+	return to
+}
+
+// Training says whether a piece starting at `at` falls in the window.
+func (h *House) Training(ctx context.Context, person int64, at int64) bool {
+	var from, to int64
+	fmt.Sscanf(h.DB.Setting(ctx, fmt.Sprintf("train_%d", person)), "%d,%d", &from, &to)
+	return to > 0 && at >= from-5000 && at <= to
+}
+
+// trainMe adds a print to the person's own voice, making it if needed.
+func (h *House) trainMe(ctx context.Context, person int64, vec []float32) (int64, error) {
+	voices, err := h.DB.Voices(ctx, person)
+	if err != nil {
+		return 0, err
+	}
+	for _, v := range voices {
+		if v.Me {
+			return v.ID, h.DB.HeardVoice(ctx, v, vec)
+		}
+	}
+	id, err := h.DB.AddVoice(ctx, person, "Me", vec)
+	if err != nil {
+		return 0, err
+	}
+	return id, h.DB.NameVoice(ctx, id, person, "Me", true)
+}
+
+// Keep undoes Only mine for one conversation ("This was me"): it is summed
+// up again like any other, and stays that way.
+func (h *House) Keep(ctx context.Context, conv int64) error {
+	if err := h.DB.SetSetting(ctx, fmt.Sprintf("keep_%d", conv), "1"); err != nil {
+		return err
+	}
+	return h.DB.SetStatus(ctx, conv, "closed", "")
+}
+
+func (h *House) Kept(ctx context.Context, conv int64) bool {
+	return h.DB.Setting(ctx, fmt.Sprintf("keep_%d", conv)) == "1"
 }

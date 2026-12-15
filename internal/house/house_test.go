@@ -236,7 +236,8 @@ func TestHouse_ModelCallsOff(t *testing.T) {
 func TestHouse_HoldToAskUsesOwnTokenOrArgos(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	w.say(t, w.Wiz.ID, "p", 2, 1500, 1200) // a memory to ask about
+	w.clock = time.Now().UnixMilli() - 3000 // asks run on real time
+	w.say(t, w.Wiz.ID, "p", 2, 1500, 1200)  // a memory to ask about
 	w.H.Tick(ctx, w.later(5))
 
 	press := w.clock
@@ -259,7 +260,8 @@ func TestHouse_HoldToAskUsesOwnTokenOrArgos(t *testing.T) {
 	w.say(t, w.Wiz.ID, "p", 7, 100, 1200)
 	a = waitAskAfter(t, w, w.Wiz.ID, a.ID)
 	if a.Via != "faith" || !strings.Contains(a.Answer, "coffee filters") {
-		t.Fatalf("faith ask %+v", a)
+		all, _ := w.DB.Asks(ctx, w.Wiz.ID, 0)
+		t.Fatalf("faith ask %+v\n%+v", a, all)
 	}
 	var sawFaith bool
 	for _, r := range w.House.Requests() {
@@ -273,10 +275,65 @@ func TestHouse_HoldToAskUsesOwnTokenOrArgos(t *testing.T) {
 	if !sawFaith {
 		t.Fatal("FAITH never asked")
 	}
-	// double tap marks a moment
+	// double tap pauses (the phone mutes the pendant), or marks a moment
+	if said, _ := w.H.Button(ctx, w.Wiz.ID, "p", omi.ButtonDoubleTap, w.clock); said != "pause" {
+		t.Fatalf("double tap: %q", said)
+	}
+	w.DB.SetPrefs(ctx, w.Wiz.ID, `{"double_tap":"moment"}`)
 	w.H.Button(ctx, w.Wiz.ID, "p", omi.ButtonDoubleTap, w.clock)
 	if m, _ := w.DB.Moments(ctx, w.Wiz.ID, 0, 1<<62); len(m) != 1 {
 		t.Fatal("no moment")
+	}
+}
+
+// Stock firmware sends only a release after a short hold (and powers off at
+// 3 s): the question is what is said next, up to a pause.
+func TestHouse_ShortHoldAsksWhatIsSaidNext(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.clock = time.Now().UnixMilli() - 3000
+	w.say(t, w.Wiz.ID, "p", 2, 1500, 1200)
+	w.H.Tick(ctx, w.later(5))
+	if said, _ := w.H.Button(ctx, w.Wiz.ID, "p", omi.ButtonRelease, w.clock); said != "listening" {
+		t.Fatalf("release: %q", said)
+	}
+	w.say(t, w.Wiz.ID, "p", 4, 1500, 2000) // the question, then a pause
+	a := waitAsk(t, w, w.Wiz.ID)
+	if a.Question != fakes.Lines[4] || !strings.Contains(a.Answer, "Denver") {
+		t.Fatalf("ask %+v", a)
+	}
+	// nothing said: it gives up after 8 s and says so
+	w.H.Button(ctx, w.Wiz.ID, "p", omi.ButtonRelease, w.clock)
+	w.say(t, w.Wiz.ID, "p", 7, 0, 9000)
+	b := waitAskAfter(t, w, w.Wiz.ID, a.ID)
+	if b.Status != "failed" || !strings.Contains(b.Answer, "didn't hear") {
+		t.Fatalf("silent ask %+v", b)
+	}
+}
+
+func TestHouse_SpokenEndWaitsForThePause(t *testing.T) {
+	tone := func(ms int, amp int16) []int16 {
+		out := make([]int16, ms*16)
+		for i := range out {
+			if i%2 == 0 {
+				out[i] = amp
+			} else {
+				out[i] = -amp
+			}
+		}
+		return out
+	}
+	quiet := func(ms int) []int16 { return tone(ms, 20) }
+	pcm := append(append(quiet(500), tone(2000, 3000)...), quiet(800)...)
+	if e := spokenEnd(pcm, 0, 3300); e != 0 {
+		t.Fatalf("a short breath isn't the end: %d", e)
+	}
+	pcm = append(pcm, quiet(800)...)
+	if e := spokenEnd(pcm, 0, 4100); e != 2800 {
+		t.Fatalf("end %d", e)
+	}
+	if e := spokenEnd(quiet(8000), 0, 8000); e != 8000 {
+		t.Fatalf("silence ends at 8 s: %d", e)
 	}
 }
 

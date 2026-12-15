@@ -76,4 +76,21 @@ class CoreTest {
         assertEquals(2, Proto.byteValue(Proto.buzz(300)))
         assertEquals(-1, Proto.byteValue(ByteArray(0)))
     }
+
+    @Test fun wavAndQuestionEnd() {
+        val w = Wav.of(shortArrayOf(1, -1), 16000)
+        assertEquals(48, w.size)
+        assertEquals("RIFF", String(w, 0, 4))
+        val loud = ShortArray(1600) { if (it % 2 == 0) 3000 else -3000 }
+        val quiet = ShortArray(1600) { 20 }
+        val e = Wav.Ender()
+        assertTrue(!e.add(quiet, 1600))
+        repeat(10) { assertTrue(!e.add(loud, 1600)) }
+        repeat(14) { assertTrue(!e.add(quiet, 1600)) }
+        assertTrue(e.add(quiet, 1600)) // 1.5 s of quiet after speech
+        val silent = Wav.Ender()
+        var ended = false
+        repeat(80) { ended = silent.add(quiet, 1600) }
+        assertTrue(ended && !silent.heard)
+    }
 }
