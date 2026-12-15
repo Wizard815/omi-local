@@ -104,14 +104,15 @@ type Conversation struct {
 	Tags    string    `json:"-"`
 	Why     string    `json:"why,omitempty"`
 	Vec     []float32 `json:"-"`
+	Mark    int64     `json:"mark,omitempty"` // marked with a tap: kept out of the day summary
 }
 
-const convCols = `id, person, start, end, touched, status, title, summary, tags, why, vec`
+const convCols = `id, person, start, end, touched, status, title, summary, tags, why, vec, mark`
 
 func scanConv(r interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var vec []byte
-	err := r.Scan(&c.ID, &c.Person, &c.Start, &c.End, &c.Touched, &c.Status, &c.Title, &c.Summary, &c.Tags, &c.Why, &vec)
+	err := r.Scan(&c.ID, &c.Person, &c.Start, &c.End, &c.Touched, &c.Status, &c.Title, &c.Summary, &c.Tags, &c.Why, &vec, &c.Mark)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -130,11 +131,20 @@ func (d *DB) PlaceSegment(ctx context.Context, person int64, device string, star
 	defer tx.Rollback()
 	var id int64
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT id, status FROM conversations WHERE person=? AND start<=? AND end>=?
+	// A piece said while a mark was on goes to that mark's conversation,
+	// whatever the gap; other pieces join only unmarked conversations.
+	var mark int64
+	tx.QueryRowContext(ctx, `SELECT id FROM marks WHERE person=? AND start<=? AND (end=0 OR end>=?) ORDER BY start DESC LIMIT 1`,
+		person, start, start).Scan(&mark)
+	if mark > 0 {
+		err = tx.QueryRowContext(ctx, `SELECT id, status FROM conversations WHERE person=? AND mark=? LIMIT 1`, person, mark).Scan(&id, &status)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT id, status FROM conversations WHERE person=? AND mark=0 AND start<=? AND end>=?
  ORDER BY ABS(end-?) LIMIT 1`, person, end+quiet, start-quiet, start).Scan(&id, &status)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		r, err := tx.ExecContext(ctx, `INSERT INTO conversations(person, start, end, touched) VALUES(?,?,?,?)`, person, start, end, now())
+		r, err := tx.ExecContext(ctx, `INSERT INTO conversations(person, start, end, touched, mark) VALUES(?,?,?,?,?)`, person, start, end, now(), mark)
 		if err != nil {
 			return 0, err
 		}
@@ -152,6 +162,35 @@ func (d *DB) PlaceSegment(ctx context.Context, person int64, device string, star
 		return 0, err
 	}
 	return id, tx.Commit()
+}
+
+type Mark struct {
+	ID    int64 `json:"id"`
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
+// OpenMark is the person's mark that is still going, if any.
+func (d *DB) OpenMark(ctx context.Context, person int64) (Mark, error) {
+	var m Mark
+	err := d.QueryRowContext(ctx, `SELECT id, start, end FROM marks WHERE person=? AND end=0 ORDER BY id DESC LIMIT 1`, person).Scan(&m.ID, &m.Start, &m.End)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, ErrNotFound
+	}
+	return m, err
+}
+
+func (d *DB) StartMark(ctx context.Context, person, at int64) (int64, error) {
+	r, err := d.ExecContext(ctx, `INSERT INTO marks(person, start) VALUES(?,?)`, person, at)
+	if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
+}
+
+func (d *DB) EndMark(ctx context.Context, person, id, at int64) error {
+	_, err := d.ExecContext(ctx, `UPDATE marks SET end=? WHERE id=? AND person=? AND end=0`, at, id, person)
+	return err
 }
 
 // DueToClose lists open conversations whose last piece came in before
@@ -272,6 +311,7 @@ type Segment struct {
 	End          int64  `json:"end"`
 	Text         string `json:"text"`
 	Audio        string `json:"-"`
+	Voice        int64  `json:"voice,omitempty"`
 }
 
 func (d *DB) Segments(ctx context.Context, conv int64) ([]Segment, error) {
@@ -289,7 +329,7 @@ func (d *DB) Between(ctx context.Context, person, from, to int64) ([]Segment, er
 }
 
 func (d *DB) segs(ctx context.Context, where string, args ...any) ([]Segment, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id, conversation, person, device, start, end, text, audio FROM segments `+where, args...)
+	rows, err := d.QueryContext(ctx, `SELECT id, conversation, person, device, start, end, text, audio, voice FROM segments `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +337,7 @@ func (d *DB) segs(ctx context.Context, where string, args ...any) ([]Segment, er
 	var out []Segment
 	for rows.Next() {
 		var s Segment
-		if err := rows.Scan(&s.ID, &s.Conversation, &s.Person, &s.Device, &s.Start, &s.End, &s.Text, &s.Audio); err != nil {
+		if err := rows.Scan(&s.ID, &s.Conversation, &s.Person, &s.Device, &s.Start, &s.End, &s.Text, &s.Audio, &s.Voice); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -416,6 +456,7 @@ func (d *DB) DropMemory(ctx context.Context, id, person int64) error {
 func (d *DB) ClearDerived(ctx context.Context, conv int64) {
 	d.ExecContext(ctx, `DELETE FROM memories WHERE conversation=?`, conv)
 	d.ExecContext(ctx, `DELETE FROM actions WHERE conversation=? AND status='new'`, conv)
+	d.ExecContext(ctx, `DELETE FROM events WHERE conversation=? AND status='new'`, conv)
 }
 
 type Action struct {
@@ -629,7 +670,8 @@ func (d *DB) OutboxCounts(ctx context.Context) map[string]int {
 		var t string
 		var n int
 		rows.Scan(&t, &n)
-		out[t] = n
+		kind, _, _ := strings.Cut(t, ":") // allglance:1:7 counts as allglance
+		out[kind] += n
 	}
 	return out
 }

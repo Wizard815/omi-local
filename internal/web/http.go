@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/status", s.admin(s.status))
 
 	m.HandleFunc("POST /mcp", s.mcp)
+	s.moreRoutes(m)
 	return m
 }
 
@@ -477,14 +478,20 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	if asks == nil {
 		asks = []store.Ask{}
 	}
-	writeJSON(w, 200, map[string]any{"segments": segs, "asks": asks})
+	writeJSON(w, 200, map[string]any{"segments": segs, "asks": asks, "voices": s.voiceMap(r.Context(), p.ID)})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := person(r)
 	devs, _ := s.DB.Devices(r.Context(), p.ID)
+	pr := house.ReadPrefs(p.Prefs)
+	quiet := pr.QuietMin
+	if quiet == 0 {
+		quiet = int(s.H.Cfg.Quiet.Minutes())
+	}
+	_, markErr := s.DB.OpenMark(r.Context(), p.ID)
 	writeJSON(w, 200, map[string]any{"person": p, "devices": devs, "links": s.H.Links.Status(p.Name),
-		"model_calls": s.modelsOn(r.Context())})
+		"model_calls": s.modelsOn(r.Context()), "pendant": pr.Pendant, "quiet_min": quiet, "marked": markErr == nil})
 }
 
 // ---- page ----
@@ -523,7 +530,7 @@ func (s *Server) conversation(w http.ResponseWriter, r *http.Request) {
 	for _, x := range segs {
 		out = append(out, seg{x, x.Audio != ""})
 	}
-	writeJSON(w, 200, map[string]any{"conversation": c, "tags": json.RawMessage(c.Tags), "segments": out})
+	writeJSON(w, 200, map[string]any{"conversation": c, "tags": json.RawMessage(c.Tags), "segments": out, "voices": s.voiceMap(ctx, p.ID)})
 }
 
 func (s *Server) deleteConversation(w http.ResponseWriter, r *http.Request) {
@@ -660,7 +667,11 @@ func (s *Server) setAction(w http.ResponseWriter, r *http.Request) {
 		}
 		go s.H.Links.Flush(context.WithoutCancel(ctx), s.DB)
 	case "done", "dismissed", "new":
-		s.DB.SetAction(ctx, a.ID, p.ID, in.Do, a.Ref)
+		if err := s.H.ActionDone(ctx, p, a, in.Do); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		go s.H.Links.Flush(context.WithoutCancel(ctx), s.DB)
 	default:
 		fail(w, 400, "do is add, done, dismissed or new")
 		return
@@ -683,9 +694,20 @@ func (s *Server) setPrefs(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Quiet is 0 to 60 minutes, audio 0 to 365 days, recap hour 0 to 23")
 		return
 	}
-	b, _ := json.Marshal(in)
-	s.DB.SetPrefs(r.Context(), person(r).ID, string(b))
+	if err := in.Pendant.Check(); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if err := s.savePrefs(r.Context(), person(r), in); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]any{"prefs": in})
+}
+
+func (s *Server) savePrefs(ctx context.Context, p store.Person, pr house.Prefs) error {
+	b, _ := json.Marshal(pr)
+	return s.DB.SetPrefs(ctx, p.ID, string(b))
 }
 
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
@@ -695,10 +717,19 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		who = 0
 	}
 	d, _ := s.DB.Devices(r.Context(), who)
-	if d == nil {
-		d = []store.Device{}
+	type dev struct {
+		store.Device
+		Update *house.Firmware `json:"update,omitempty"`
 	}
-	writeJSON(w, 200, map[string]any{"devices": d})
+	out := []dev{}
+	for _, x := range d {
+		v := dev{Device: x}
+		if fw, ok := s.H.FW.For(x.Model, x.Firmware); ok {
+			v.Update = &fw
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, 200, map[string]any{"devices": out})
 }
 
 func (s *Server) dropDevice(w http.ResponseWriter, r *http.Request) {
@@ -832,6 +863,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		links[p.Name] = s.H.Links.Status(p.Name)
 	}
 	devs, _ := s.DB.Devices(ctx, 0)
+	a := s.H.Argos
 	writeJSON(w, 200, map[string]any{"outbox": s.DB.OutboxCounts(ctx), "links": links, "devices": devs,
-		"model_calls": s.modelsOn(ctx), "argos": s.H.Argos.URL != ""})
+		"model_calls": s.modelsOn(ctx), "argos": a.URL != "", "argos_url": a.URL, "argos_up": a.Ping(ctx),
+		"models": map[string]string{"speech": a.STT, "chat": a.Chat, "embed": a.Embed, "voice": a.Voice},
+		"queue":  s.DB.Queue(ctx), "firmware": s.H.FW.Status()})
 }

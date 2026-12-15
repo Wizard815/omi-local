@@ -1,0 +1,324 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/wizard815/omi-local/internal/house"
+	"github.com/wizard815/omi-local/internal/store"
+)
+
+// Routes added for the calendar, ALLGlance tasks, day summaries, voices,
+// pendant settings, firmware, widgets and the House page.
+func (s *Server) moreRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/calendar", s.page(s.calendar))
+	m.HandleFunc("POST /api/events/{id}", s.page(s.setEvent))
+	m.HandleFunc("GET /api/allglance/tasks", s.page(s.agTasks))
+	m.HandleFunc("POST /api/allglance/tasks/{source}/{tid}", s.page(s.agTaskDone))
+	m.HandleFunc("POST /api/day/summary", s.page(s.writeDay))
+	m.HandleFunc("GET /api/voices", s.page(s.voices))
+	m.HandleFunc("PUT /api/voices/{id}", s.page(s.nameVoice))
+	m.HandleFunc("POST /api/mark", s.page(s.mark))
+
+	m.HandleFunc("GET /api/v1/glance", s.device(s.glance))
+	m.HandleFunc("PUT /api/v1/pendant", s.device(s.setPendant))
+	m.HandleFunc("POST /api/v1/mark", s.device(s.mark))
+}
+
+const dateFmt = "2006-01-02"
+
+func (s *Server) loc() *time.Location {
+	if s.H.Cfg.Loc != nil {
+		return s.H.Cfg.Loc
+	}
+	return time.Local
+}
+
+// calendar: ?from=YYYY-MM-DD&days=7 → each day's ALLGlance items and the
+// events Omi heard for it.
+func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
+	ctx, p := r.Context(), person(r)
+	from, err := time.ParseInLocation(dateFmt, r.URL.Query().Get("from"), s.loc())
+	if err != nil {
+		from = time.Now().In(s.loc())
+	}
+	days := 7
+	if n := r.URL.Query().Get("days"); n == "1" {
+		days = 1
+	}
+	type day struct {
+		Date   string          `json:"date"`
+		Blocks []house.AGBlock `json:"blocks"`
+		Heard  []store.Event   `json:"heard"`
+	}
+	out := []day{}
+	ag := s.H.Links != nil && s.H.Links.Status(p.Name)["allglance"]
+	agErr := ""
+	for i := 0; i < days; i++ {
+		d := from.AddDate(0, 0, i).Format(dateFmt)
+		dd := day{Date: d, Blocks: []house.AGBlock{}, Heard: []store.Event{}}
+		if ag && agErr == "" {
+			if b, err := s.H.Links.CalendarDay(ctx, p.Name, d); err != nil {
+				agErr = "ALLGlance's calendar isn't answering: " + err.Error()
+			} else if b != nil {
+				dd.Blocks = b
+			}
+		}
+		if ev, _ := s.DB.Events(ctx, p.ID, d, d); ev != nil {
+			dd.Heard = ev
+		}
+		out = append(out, dd)
+	}
+	writeJSON(w, 200, map[string]any{"days": out, "allglance": ag, "error": agErr})
+}
+
+// setEvent: {do: add|dismissed|new, title, date, time, minutes}. The person
+// can fix what Omi heard before it goes to the ALLGlance calendar.
+func (s *Server) setEvent(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Do, Title, Date, Time string
+		Minutes               *int
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, p := r.Context(), person(r)
+	e, err := s.DB.Event(ctx, idOf(r), p.ID)
+	if err != nil {
+		fail(w, 404, "No such event")
+		return
+	}
+	if t := clipName(in.Title); t != "" {
+		e.Title = t
+	}
+	if in.Date != "" {
+		if _, err := time.Parse(dateFmt, in.Date); err != nil {
+			fail(w, 400, "date is YYYY-MM-DD")
+			return
+		}
+		e.Date = in.Date
+	}
+	if in.Time != "" || in.Do == "add" {
+		if in.Time != "" {
+			if _, err := time.Parse("15:04", in.Time); err != nil {
+				fail(w, 400, "time is HH:MM (24 hours), or empty for all day")
+				return
+			}
+		}
+		e.Time = in.Time
+	}
+	if in.Minutes != nil && *in.Minutes >= 0 && *in.Minutes <= 24*60 {
+		e.Minutes = *in.Minutes
+	}
+	switch in.Do {
+	case "add":
+		if err := s.H.Links.AddEvent(ctx, s.DB, p, e); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		go s.H.Links.Flush(context.WithoutCancel(ctx), s.DB)
+	case "dismissed", "new", "":
+		if in.Do != "" {
+			e.Status = in.Do
+		}
+		s.DB.SetEvent(ctx, e)
+	default:
+		fail(w, 400, "do is add, dismissed or new")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) agTasks(w http.ResponseWriter, r *http.Request) {
+	p := person(r)
+	if s.H.Links == nil || !s.H.Links.Status(p.Name)["allglance"] {
+		writeJSON(w, 200, map[string]any{"allglance": false, "tasks": []any{}})
+		return
+	}
+	tasks, err := s.H.Links.Tasks(r.Context(), p.Name)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"allglance": true, "tasks": []any{}, "error": "ALLGlance isn't answering: " + err.Error()})
+		return
+	}
+	open := []house.AGTask{}
+	for _, t := range tasks {
+		if !t.Completed {
+			open = append(open, t)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"allglance": true, "tasks": open})
+}
+
+func (s *Server) agTaskDone(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Done bool }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, p := r.Context(), person(r)
+	src, id := r.PathValue("source"), r.PathValue("tid")
+	if err := s.H.Links.FinishTask(ctx, p.Name, src, id, in.Done); err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	// an Omi to-do that points at this task follows along
+	if acts, _ := s.DB.Actions(ctx, p.ID, ""); in.Done {
+		for _, a := range acts {
+			if a.Ref == src+":"+id && a.Status == "added" {
+				s.DB.SetAction(ctx, a.ID, p.ID, "done", a.Ref)
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) writeDay(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Date string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	d, err := time.ParseInLocation(dateFmt, in.Date, s.loc())
+	if err != nil {
+		d = time.Now().In(s.loc())
+	}
+	ds, err := s.H.WriteDay(r.Context(), person(r).ID, d)
+	if err != nil {
+		fail(w, 502, "Couldn't write the day: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"summary": ds})
+}
+
+func (s *Server) voices(w http.ResponseWriter, r *http.Request) {
+	v, _ := s.DB.Voices(r.Context(), person(r).ID)
+	if v == nil {
+		v = []store.Voice{}
+	}
+	writeJSON(w, 200, map[string]any{"voices": v, "on": s.H.Argos.Voice != ""})
+}
+
+func (s *Server) nameVoice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string
+		Me   bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	name := clipName(in.Name)
+	if name == "" {
+		fail(w, 400, "Give the voice a name")
+		return
+	}
+	if err := s.DB.NameVoice(r.Context(), idOf(r), person(r).ID, name, in.Me); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(w, 404, "No such voice")
+		} else {
+			fail(w, 500, err.Error())
+		}
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// mark starts or ends a marked conversation (the pendant's single tap, or
+// the button on the page and in the app).
+func (s *Server) mark(w http.ResponseWriter, r *http.Request) {
+	said, err := s.H.ToggleMark(r.Context(), person(r).ID, time.Now().UnixMilli())
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"said": said, "marked": said == "mark started"})
+}
+
+// glance is what the phone's widgets show.
+func (s *Server) glance(w http.ResponseWriter, r *http.Request) {
+	ctx, p := r.Context(), person(r)
+	now := time.Now().In(s.loc())
+	d, _ := s.H.Day(ctx, p.ID, now)
+	out := map[string]any{"conversations": len(d.Conversations), "todos": len(d.Actions)}
+	for _, c := range d.Conversations {
+		if c.Status == "done" {
+			out["last_title"], out["last_at"] = c.Title, c.Start
+			break
+		}
+	}
+	if d.Summary != nil {
+		out["day_title"] = d.Summary.Title
+	}
+	if acts, _ := s.DB.Actions(ctx, p.ID, "new"); len(acts) > 0 {
+		out["todos"] = len(acts)
+		out["next_todo"] = acts[0].Text
+	}
+	_, err := s.DB.OpenMark(ctx, p.ID)
+	out["marked"] = err == nil
+	// next thing on the calendar today: heard events, then ALLGlance
+	hhmm := now.Format("15:04")
+	if ev, _ := s.DB.Events(ctx, p.ID, now.Format(dateFmt), now.AddDate(0, 0, 7).Format(dateFmt)); len(ev) > 0 {
+		for _, e := range ev {
+			if e.Date > now.Format(dateFmt) || e.Time == "" || e.Time >= hhmm {
+				out["next_event"] = strings.TrimSpace(e.Date + " " + e.Time + " " + e.Title)
+				break
+			}
+		}
+	}
+	if s.H.Links != nil && s.H.Links.Status(p.Name)["allglance"] {
+		if b, err := s.H.Links.CalendarDay(ctx, p.Name, now.Format(dateFmt)); err == nil {
+			for _, x := range b {
+				if !x.Completed && (x.AllDay || x.StartTime >= hhmm) {
+					out["next_event"] = strings.TrimSpace(x.StartTime + " " + x.Title)
+					break
+				}
+			}
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// setPendant: the app reports settings changed on the phone.
+func (s *Server) setPendant(w http.ResponseWriter, r *http.Request) {
+	var in house.Pendant
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := in.Check(); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	ctx, p := r.Context(), person(r)
+	pr := house.ReadPrefs(p.Prefs)
+	if pr.Pendant == nil {
+		pr.Pendant = &house.Pendant{}
+	}
+	if in.Muted != nil {
+		pr.Pendant.Muted = in.Muted
+	}
+	if in.Light != nil {
+		pr.Pendant.Light = in.Light
+	}
+	if in.Gain != nil {
+		pr.Pendant.Gain = in.Gain
+	}
+	if in.Buzz != nil {
+		pr.Pendant.Buzz = in.Buzz
+	}
+	if err := s.savePrefs(ctx, p, pr); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"pendant": pr.Pendant})
+}
+
+// voiceMap is the person's voice names by id, for transcripts.
+func (s *Server) voiceMap(ctx context.Context, person int64) map[int64]string {
+	out := map[int64]string{}
+	if v, err := s.DB.Voices(ctx, person); err == nil {
+		for _, x := range v {
+			out[x.ID] = x.Name
+		}
+	}
+	return out
+}

@@ -25,6 +25,8 @@ func (h *House) Button(ctx context.Context, person int64, device string, code in
 	}
 	h.mu.Unlock()
 	switch code {
+	case omi.ButtonTap:
+		return h.ToggleMark(ctx, person, at)
 	case omi.ButtonDoubleTap:
 		return "moment", h.DB.AddMoment(ctx, person, at, "")
 	case omi.ButtonPress:
@@ -237,6 +239,8 @@ type Day struct {
 	Conversations []store.Conversation `json:"conversations"`
 	Moments       []store.Moment       `json:"moments"`
 	Actions       []store.Action       `json:"actions"`
+	Events        []store.Event        `json:"events"`
+	Summary       *store.DaySummary    `json:"summary,omitempty"`
 }
 
 func (h *House) Day(ctx context.Context, person int64, date time.Time) (Day, error) {
@@ -253,6 +257,12 @@ func (h *House) Day(ctx context.Context, person int64, date time.Time) (Day, err
 		if a.Created >= from.UnixMilli() && a.Created < to.UnixMilli() {
 			d.Actions = append(d.Actions, a)
 		}
+	}
+	// plans heard that day, and plans for that day heard earlier
+	evs, _ := h.DB.Events(ctx, person, d.Date, d.Date)
+	d.Events = evs
+	if ds, err := h.DB.DaySummary(ctx, person, d.Date); err == nil {
+		d.Summary = &ds
 	}
 	return d, nil
 }
@@ -284,6 +294,9 @@ func (h *House) recaps(ctx context.Context, now time.Time) {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "**Your day with Omi** (%d conversations)\n", len(d.Conversations))
+		if d.Summary != nil {
+			fmt.Fprintf(&b, "**%s**\n%s\n\n", d.Summary.Title, d.Summary.Summary)
+		}
 		for i := len(d.Conversations) - 1; i >= 0; i-- {
 			c := d.Conversations[i]
 			if c.Status != "done" {

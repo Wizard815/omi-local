@@ -63,7 +63,14 @@ CREATE TABLE IF NOT EXISTS conversations (
   summary TEXT NOT NULL DEFAULT '',
   tags TEXT NOT NULL DEFAULT '[]',
   why TEXT NOT NULL DEFAULT '',
-  vec BLOB
+  vec BLOB,
+  mark INTEGER NOT NULL DEFAULT 0 -- marks.id: a conversation the wearer marked with a tap
+);
+CREATE TABLE IF NOT EXISTS marks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person INTEGER NOT NULL,
+  start INTEGER NOT NULL,
+  end INTEGER NOT NULL DEFAULT 0 -- 0 = still going
 );
 CREATE INDEX IF NOT EXISTS conv_person ON conversations(person, start);
 CREATE TABLE IF NOT EXISTS segments (
@@ -75,7 +82,8 @@ CREATE TABLE IF NOT EXISTS segments (
   end INTEGER NOT NULL,
   text TEXT NOT NULL,
   audio TEXT NOT NULL DEFAULT '',
-  pending INTEGER NOT NULL DEFAULT 0  -- 1 = Argos couldn't write it down yet; retried
+  pending INTEGER NOT NULL DEFAULT 0, -- 1 = Argos couldn't write it down yet; retried
+  voice INTEGER NOT NULL DEFAULT 0    -- voices.id, 0 = not known
 );
 CREATE INDEX IF NOT EXISTS seg_conv ON segments(conversation, start);
 CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='id');
@@ -131,6 +139,37 @@ CREATE TABLE IF NOT EXISTS outbox (
   last_error TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person INTEGER NOT NULL,
+  conversation INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  date TEXT NOT NULL,            -- YYYY-MM-DD, the person's local day
+  time TEXT NOT NULL DEFAULT '', -- HH:MM, '' = all day / not said
+  minutes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'new', -- new, adding, added, dismissed
+  ref TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS days (
+  person INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  convs INTEGER NOT NULL DEFAULT 0,  -- conversations it covered
+  as_of INTEGER NOT NULL,            -- newest conversation change it saw
+  written INTEGER NOT NULL,
+  PRIMARY KEY(person, date)
+);
+CREATE TABLE IF NOT EXISTS voices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person INTEGER NOT NULL,       -- whose pendant heard it; voices never cross people
+  name TEXT NOT NULL,
+  me INTEGER NOT NULL DEFAULT 0, -- 1 = the wearer
+  vec BLOB NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1,
+  created INTEGER NOT NULL
+);
 `
 
 func Open(path string) (*DB, error) {

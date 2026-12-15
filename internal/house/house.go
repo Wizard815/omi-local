@@ -21,22 +21,50 @@ import (
 )
 
 type Config struct {
-	Data      string        // audio files live under Data/audio
-	Quiet     time.Duration // default quiet that ends a conversation (2m)
-	KeepAudio int           // default days to keep audio (7; 0 = never kept)
-	AskMax    time.Duration // longest hold-to-ask question (20s)
-	Loc       *time.Location
+	Data       string        // audio files live under Data/audio
+	Quiet      time.Duration // default quiet that ends a conversation (2m)
+	KeepAudio  int           // default days to keep audio (7; 0 = never kept)
+	AskMax     time.Duration // longest hold-to-ask question (20s)
+	Loc        *time.Location
+	VoiceMatch float64 // how close two voice prints must be to be one voice (0.75)
+	DayAt      int     // hour the day summary is written (21); the next morning it is redone if the day changed
+}
+
+// Pendant settings (stock firmware 3.0.x): set on the page or in the app;
+// the phone applies them when it connects. nil = leave the pendant as it is.
+type Pendant struct {
+	Muted *bool `json:"muted,omitempty"`
+	Light *int  `json:"light,omitempty"` // LED brightness 0-100
+	Gain  *int  `json:"gain,omitempty"`  // mic gain 0-8
+	Buzz  *bool `json:"buzz,omitempty"`  // buzz when a hold-to-ask answer is ready (default on)
+}
+
+// Check keeps pendant values in the firmware's ranges.
+func (p *Pendant) Check() error {
+	if p == nil {
+		return nil
+	}
+	if p.Light != nil && (*p.Light < 0 || *p.Light > 100) {
+		return errors.New("light is 0 to 100")
+	}
+	if p.Gain != nil && (*p.Gain < 0 || *p.Gain > 8) {
+		return errors.New("mic gain is 0 to 8")
+	}
+	return nil
 }
 
 // Prefs are a person's own settings.
 type Prefs struct {
-	QuietMin  int   `json:"quiet_min,omitempty"`  // 0 = house default
-	KeepAudio *int  `json:"keep_audio,omitempty"` // days; nil = house default
-	AutoTasks bool  `json:"auto_tasks,omitempty"` // add action items to ALLGlance without a tap
-	Wiki      bool  `json:"wiki,omitempty"`       // each summary into the person's wiki folder
-	Recap     bool  `json:"recap,omitempty"`      // evening recap by Mattermost DM
-	RecapHour int   `json:"recap_hour,omitempty"` // 21 by default
-	Overseer  *bool `json:"overseer,omitempty"`   // nil = on for admins, off for members
+	QuietMin     int      `json:"quiet_min,omitempty"`     // 0 = house default
+	KeepAudio    *int     `json:"keep_audio,omitempty"`    // days; nil = house default
+	AutoTasks    bool     `json:"auto_tasks,omitempty"`    // add action items to ALLGlance without a tap
+	AutoCalendar bool     `json:"auto_calendar,omitempty"` // put heard events on the ALLGlance calendar without a tap
+	Wiki         bool     `json:"wiki,omitempty"`          // each summary into the person's wiki folder
+	OnlyMine     bool     `json:"only_mine,omitempty"`     // talk where "Me" never speaks is set aside: no memories, plans or links
+	Recap        bool     `json:"recap,omitempty"`         // evening recap by Mattermost DM
+	RecapHour    int      `json:"recap_hour,omitempty"`    // 21 by default
+	Overseer     *bool    `json:"overseer,omitempty"`      // nil = on for admins, off for members
+	Pendant      *Pendant `json:"pendant,omitempty"`       // settings the phone writes to the pendant
 }
 
 func ReadPrefs(js string) Prefs {
@@ -50,8 +78,10 @@ type House struct {
 	Argos *argos.Client
 	Cfg   Config
 	Links *Links
+	FW    *FirmwareWatch
 
 	mu      sync.Mutex
+	voiceMu sync.Mutex
 	streams map[string]*stream
 	work    chan job
 	wg      sync.WaitGroup
@@ -308,6 +338,10 @@ func (h *House) transcribe(ctx context.Context, j job) {
 	}
 	if _, err := h.DB.PlaceSegment(ctx, j.person, j.device, j.piece.Start, j.piece.End, text, file, pending, h.quiet(pr)); err != nil {
 		log.Printf("omi: saving text: %v", err)
+		return
+	}
+	if !pending {
+		h.labelVoice(ctx, j.person, j.device, j.piece.Start, j.piece.End, wav)
 	}
 }
 
@@ -319,6 +353,9 @@ func (h *House) Tick(ctx context.Context, now time.Time) {
 	h.closeQuiet(ctx, now)
 	h.summarizeWaiting(ctx)
 	h.finishStaleAsks(ctx, now)
+	h.daySummaries(ctx, now)
+	h.syncTasks(ctx, now)
+	h.FW.Check(ctx, now)
 	if h.Links != nil {
 		h.Links.Flush(ctx, h.DB)
 		h.recaps(ctx, now)
@@ -360,6 +397,7 @@ func (h *House) retryPending(ctx context.Context) {
 			return // Argos still away: try the rest next time
 		}
 		h.DB.Rewritten(ctx, s, text)
+		h.labelVoice(ctx, s.Person, s.Device, s.Start, s.End, wav)
 		if h.keepDays(h.prefs(ctx, s.Person)) == 0 {
 			os.Remove(s.Audio)
 			h.DB.ForgetAudio(ctx, s.ID)
@@ -380,10 +418,45 @@ func (h *House) closeQuiet(ctx context.Context, now time.Time) {
 	}
 	for _, c := range open {
 		q := h.quiet(h.prefs(ctx, c.Person))
+		markOn := false
+		if c.Mark > 0 {
+			if m, err := h.DB.OpenMark(ctx, c.Person); err == nil && m.ID == c.Mark {
+				markOn, q = true, markQuiet // a marked talk waits longer for its second tap
+			}
+		}
 		if c.End+q < now.UnixMilli() || c.End+q < latest[c.Person] {
+			if markOn {
+				h.DB.EndMark(ctx, c.Person, c.Mark, c.End) // forgot the second tap
+			}
 			h.DB.SetStatus(ctx, c.ID, "closed", "")
 		}
 	}
+}
+
+// markQuiet ends a marked conversation nobody tapped closed.
+const markQuiet = int64(30 * 60 * 1000)
+
+// ToggleMark is a single tap: the first starts a marked conversation (the
+// talk before it closes), the second ends it. Marked conversations keep
+// their own summary, out of the day summary.
+func (h *House) ToggleMark(ctx context.Context, person, at int64) (string, error) {
+	if m, err := h.DB.OpenMark(ctx, person); err == nil {
+		if err := h.DB.EndMark(ctx, person, m.ID, at); err != nil {
+			return "", err
+		}
+		open, _ := h.DB.OpenFor(ctx, person)
+		for _, c := range open {
+			if c.Mark == m.ID {
+				h.DB.SetStatus(ctx, c.ID, "closed", "")
+			}
+		}
+		return "mark ended", nil
+	}
+	h.EndNow(ctx, person)
+	if _, err := h.DB.StartMark(ctx, person, at); err != nil {
+		return "", err
+	}
+	return "mark started", nil
 }
 
 // EndNow closes a person's open conversations (the End button).

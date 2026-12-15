@@ -114,7 +114,7 @@ func serve(db *store.DB, data string) {
 		ModelsOff: env("OMI_MODEL_CALLS", "on") == "off", Secure: env("OMI_SECURE_COOKIES", "") == "on"}
 	ac := &argos.Client{URL: env("OMI_ARGOS_URL", "http://argos:8080/v1"), Key: env("OMI_ARGOS_KEY", ""),
 		STT: env("OMI_STT_MODEL", "whisper-1"), Chat: env("OMI_MODEL", "omi"), Embed: env("OMI_EMBED_MODEL", "omi-embed"),
-		On: srv.ModelsOn}
+		Voice: env("OMI_VOICE_MODEL", ""), On: srv.ModelsOn}
 	if ac.Embed == "off" {
 		ac.Embed = ""
 	}
@@ -124,7 +124,14 @@ func serve(db *store.DB, data string) {
 		MattermostURL: env("OMI_MATTERMOST_URL", ""), MattermostToken: env("OMI_MATTERMOST_TOKEN", ""), MattermostBotID: env("OMI_MATTERMOST_BOT_ID", ""),
 	}
 	h := house.New(db, ac, house.Config{Data: data, Quiet: time.Duration(envInt("OMI_QUIET_MIN", 2)) * time.Minute,
-		KeepAudio: envInt("OMI_KEEP_AUDIO_DAYS", 7), Loc: loc}, links)
+		KeepAudio: envInt("OMI_KEEP_AUDIO_DAYS", 7), Loc: loc, DayAt: envInt("OMI_DAY_HOUR", 21)}, links)
+	if m, err := strconv.ParseFloat(env("OMI_VOICE_MATCH", ""), 64); err == nil && m > 0 && m < 1 {
+		h.Cfg.VoiceMatch = m
+	}
+	// Stock firmware releases (metadata only). OMI_FIRMWARE_CHECK=off stops it.
+	if env("OMI_FIRMWARE_CHECK", "on") != "off" {
+		h.FW = &house.FirmwareWatch{URL: env("OMI_FIRMWARE_RELEASES", "https://api.github.com/repos/BasedHardware/omi/releases?per_page=100")}
+	}
 	srv.H = h
 	people, _ := db.People(context.Background())
 	if len(people) == 0 {

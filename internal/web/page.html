@@ -79,14 +79,14 @@ function render(){
     <label>Password<input type="password" id="lp" autocomplete="current-password" required></label>
     <button class="btn primary" style="width:100%">Sign in</button></form>`;
     $("#lf").onsubmit=async ev=>{ev.preventDefault();try{await api("POST","/api/login",{name:$("#ln").value,password:$("#lp").value});start()}catch(e){$("#le").innerHTML=`<p class="err" role="alert">${esc(e.message)}</p>`}};return}
-  const views=[["today","Today"],["search","Search"],["ask","Ask my day"],["memories","Memories"],["todo","To do"],["devices","Devices & keys"],["settings","Settings"]];
+  const views=[["today","Today"],["calendar","Calendar"],["search","Search"],["ask","Ask my day"],["memories","Memories"],["todo","To do"],["devices","Devices & keys"],["settings","Settings"]];
   if(me.person.role==="admin")views.push(["admin","House"]);
   $("#root").innerHTML=`<div class="app"><nav class="side" aria-label="Omi"><div class="brand"><div class="logo" aria-hidden="true">o</div><h1>Omi<small>${esc(me.person.name)}</small></h1></div>
     ${views.map(([k,t])=>`<button class="nav" data-v="${k}" ${view===k?'aria-current="page"':""}>${t}</button>`).join("")}
     <div class="spacer"></div><button class="nav" id="out">Sign out</button></nav><main id="main" tabindex="-1"></main></div>`;
   document.querySelectorAll(".nav[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
   $("#out").onclick=async()=>{await api("POST","/api/logout");me=null;render()};
-  ({today,search,ask,memories,todo,devices,settings,admin,conv:conversation})[view.split(":")[0]]();
+  ({today,calendar,search,ask,memories,todo,devices,settings,admin,conv:conversation})[view.split(":")[0]]();
 }
 const M=()=>$("#main");
 function fail(e){M().insertAdjacentHTML("afterbegin",`<p class="err" role="alert">${esc(e.message)}</p>`)}
@@ -94,29 +94,42 @@ function fail(e){M().insertAdjacentHTML("afterbegin",`<p class="err" role="alert
 async function today(){
   M().innerHTML=`<h2>Today</h2><p class="sub">What your pendant picked up. <span id="mc"></span></p>
    <div class="row" style="margin-bottom:12px"><input type="date" id="dt" value="${date}" aria-label="Day" style="max-width:200px">
-   <button class="btn" id="endnow">End the conversation now</button></div>
+   <button class="btn" id="endnow">End the conversation now</button>
+   <button class="btn" id="mark" aria-pressed="${me.marked?"true":"false"}">${me.marked?"End the marked talk":"Start a marked talk"}</button></div>
    <div class="card"><h3 style="margin-top:0">Live</h3><div class="live" id="live" aria-live="polite"><p class="empty">Nothing heard in a while.</p></div></div>
    <div id="day"></div>`;
   if(!me.model_calls)$("#mc").innerHTML=`<span class="badge bad">Model calls are off: nothing is written down or summarized until they're back on</span>`;
   $("#dt").onchange=e=>{date=e.target.value;loadDay()};
   $("#endnow").onclick=async()=>{const r=await api("POST","/api/end");toast(r.ended?"Ended. The summary comes in a minute.":"No conversation was open.")};
+  $("#mark").onclick=async()=>{const r=await api("POST","/api/mark");me.marked=r.marked;toast(r.marked?"Marked talk started. Tap again (or the pendant once) to end it.":"Marked talk ended. It gets its own summary.");today()};
   liveAfter=0;await poll();timer=setInterval(poll,4000);loadDay();
 }
 async function poll(){
   try{const r=await api("GET","/api/live?after="+liveAfter);if(!r.segments.length)return;
     const el=$("#live");if(!el)return;if(!liveAfter)el.innerHTML="";
-    r.segments.reverse().forEach(s=>{liveAfter=Math.max(liveAfter,s.id);el.insertAdjacentHTML("beforeend",`<div class="seg"><time>${hm(s.start)}</time>${esc(s.text)}</div>`)});
+    r.segments.reverse().forEach(s=>{liveAfter=Math.max(liveAfter,s.id);el.insertAdjacentHTML("beforeend",`<div class="seg"><time>${hm(s.start)}</time>${voiceOf(s,r.voices)}${esc(s.text)}</div>`)});
     el.scrollTop=el.scrollHeight}catch(e){}
 }
+const voiceOf=(s,v)=>s.voice&&v&&v[s.voice]?`<span class="badge">${esc(v[s.voice])}</span> `:"";
 async function loadDay(){
   try{const d=await api("GET","/api/day?date="+date);const el=$("#day");
-    let h=`<h3>${d.conversations.length} conversation${d.conversations.length===1?"":"s"}</h3>`;
-    if(!d.conversations.length)h+=`<p class="empty">None on this day.</p>`;
-    h+=d.conversations.map(c=>`<button class="card conv" data-id="${c.id}"><strong>${esc(c.title||"Still listening…")}</strong>${badge(c)}
-      <div class="meta">${hm(c.start)} to ${hm(c.end)}</div><div>${esc(c.summary)}</div></button>`).join("");
+    const plain=d.conversations.filter(c=>!c.mark),marked=d.conversations.filter(c=>c.mark);
+    const card=c=>`<button class="card conv" data-id="${c.id}"><strong>${esc(c.title||"Still listening…")}</strong>${badge(c)}
+      <div class="meta">${hm(c.start)} to ${hm(c.end)}</div><div>${esc(c.summary)}</div></button>`;
+    let h=`<div class="card"><h3 style="margin-top:0">The day${d.summary?": "+esc(d.summary.title):""}</h3>
+      ${d.summary?`<p>${esc(d.summary.summary)}</p><p class="meta">From ${d.summary.conversations} conversation${d.summary.conversations===1?"":"s"}, written ${hm(d.summary.written)}. Marked talks are kept apart.</p>`
+        :`<p class="empty">No day summary yet. It's written at the end of the day from your unmarked conversations.</p>`}
+      <button class="btn small" id="wday">${d.summary?"Write it again now":"Write it now"}</button></div>`;
+    if(marked.length)h+=`<h3>Marked talks</h3><p class="meta">Started with a tap on the pendant. Each keeps its own summary.</p>`+marked.map(card).join("");
+    h+=`<h3>${plain.length} conversation${plain.length===1?"":"s"}</h3>`;
+    if(!plain.length)h+=`<p class="empty">None on this day.</p>`;
+    h+=plain.map(card).join("");
+    if(d.events&&d.events.length)h+=`<h3>Plans heard</h3>`+d.events.map(eventCard).join("");
     if(d.moments.length)h+=`<h3>Moments you marked</h3>`+d.moments.map(m=>`<div class="card">${hm(m.at)}</div>`).join("");
     if(d.actions.length)h+=`<h3>New to-dos</h3>`+d.actions.map(actionCard).join("");
-    el.innerHTML=h;el.querySelectorAll(".conv").forEach(b=>b.onclick=()=>{view="conv:"+b.dataset.id;render()});wireActions(el)}catch(e){fail(e)}
+    el.innerHTML=h;el.querySelectorAll(".conv").forEach(b=>b.onclick=()=>{view="conv:"+b.dataset.id;render()});wireActions(el);wireEvents(el,loadDay);
+    $("#wday").onclick=async()=>{toast("Writing the day…");try{await api("POST","/api/day/summary",{date});loadDay()}catch(e){toast(e.message)}};
+  }catch(e){fail(e)}
 }
 function badge(c){return {open:`<span class="badge">listening</span>`,closed:`<span class="badge">summarizing</span>`,failed:`<span class="badge bad">summary failed</span>`}[c.status]||""}
 async function conversation(){
@@ -126,7 +139,7 @@ async function conversation(){
      <p class="sub">${day(c.start)}, ${hm(c.start)} to ${hm(c.end)}${(r.tags||[]).map(t=>`<span class="badge">${esc(t.text)}</span>`).join("")}</p>
      ${c.why?`<p class="err">${esc(c.why)}</p>`:""}<div class="card">${esc(c.summary)||'<span class="empty">No summary yet.</span>'}</div>
      <div class="row"><button class="btn" id="again">Summarize again</button><button class="btn danger" id="del">Delete this conversation</button></div>
-     <h3>Transcript</h3><div class="card">${r.segments.map(s=>`<div class="seg"><time>${hm(s.start)}</time>${esc(s.text)}
+     <h3>Transcript</h3><div class="card">${r.segments.map(s=>`<div class="seg"><time>${hm(s.start)}</time>${voiceOf(s,r.voices)}${esc(s.text)}
        ${s.has_audio?` <button class="btn small" data-a="${s.id}" aria-label="Play the audio from ${hm(s.start)}">Play</button>`:""}</div>`).join("")}</div>`;
     $("#back").onclick=()=>{view="today";render()};
     $("#again").onclick=async()=>{await api("POST",`/api/conversations/${id}/again`);toast("Summarizing again")};
@@ -156,17 +169,56 @@ async function memories(){
      ${r.memories.length?r.memories.map(m=>`<div class="card row"><span style="flex:1">${esc(m.text)}</span><button class="btn small danger" data-m="${m.id}" aria-label="Remove: ${esc(m.text)}">Remove</button></div>`).join(""):`<p class="empty">No memories yet.</p>`}`;
     M().querySelectorAll("[data-m]").forEach(b=>b.onclick=async()=>{await api("DELETE","/api/memories/"+b.dataset.m);memories()})}catch(e){fail(e)}
 }
+function eventCard(e){
+  const st={adding:`<span class="badge">sending to ALLGlance</span>`,added:`<span class="badge good">on the ALLGlance calendar</span>`}[e.status]||"";
+  return `<div class="card"><div><strong>${esc(e.title)}</strong> ${st}</div>
+   ${e.status==="new"?`<form class="row" data-ev="${e.id}" style="margin-top:8px">
+     <label>Day<input type="date" name="date" value="${esc(e.date)}"></label>
+     <label>Time (empty = all day)<input type="time" name="time" value="${esc(e.time||"")}"></label>
+     <label>Minutes<input type="number" name="minutes" min="0" max="1440" value="${e.minutes||0}" style="max-width:110px"></label>
+     ${me.links.allglance?`<button class="btn small primary" data-do="add">Add to the calendar</button>`:`<span class="badge">ALLGlance isn't set up for you</span>`}
+     <button class="btn small" data-do="dismissed">Not a plan</button></form>`:`<div class="meta">${esc(e.date)} ${esc(e.time||"all day")}</div>`}</div>`;
+}
+function wireEvents(el,again){el.querySelectorAll("form[data-ev]").forEach(f=>f.querySelectorAll("button[data-do]").forEach(b=>b.onclick=async ev=>{ev.preventDefault();
+  try{await api("POST","/api/events/"+f.dataset.ev,{do:b.dataset.do,date:f.date.value,time:f.time.value,minutes:+f.minutes.value});toast(b.dataset.do==="add"?"Sent to ALLGlance":"Dismissed");again()}catch(e){toast(e.message)}}))}
+let calFrom=new Date().toISOString().slice(0,10);
+async function calendar(){
+  try{const r=await api("GET","/api/calendar?from="+calFrom);
+    const shift=n=>{const d=new Date(calFrom+"T12:00:00");d.setDate(d.getDate()+n);calFrom=d.toISOString().slice(0,10);calendar()};
+    M().innerHTML=`<h2>Calendar</h2><p class="sub">Your ALLGlance calendar, with plans Omi heard you make. Nothing is added without your tap, unless you turned on "add plans automatically".</p>
+     <div class="row" style="margin-bottom:12px"><button class="btn small" id="prev">Previous week</button><button class="btn small" id="now">This week</button><button class="btn small" id="next">Next week</button></div>
+     ${r.allglance?"":`<p class="badge">ALLGlance isn't set up for you, so only plans Omi heard show here.</p>`}
+     ${r.error?`<p class="err" role="alert">${esc(r.error)}</p>`:""}
+     ${r.days.map(d=>`<h3>${day(d.date+"T12:00:00")}</h3>
+       ${d.blocks.length?d.blocks.map(b=>`<div class="card row"><span class="meta" style="min-width:70px">${b.all_day?"all day":esc(b.start_time||"")}</span>
+         <span style="flex:1">${esc(b.title)}${b.duration?` <span class="meta">${b.duration} min</span>`:""}</span>${b.completed?`<span class="badge good">done</span>`:""}</div>`).join(""):""}
+       ${d.heard.filter(e=>e.status!=="added").map(eventCard).join("")}
+       ${!d.blocks.length&&!d.heard.length?`<p class="empty">Nothing.</p>`:""}`).join("")}`;
+    $("#prev").onclick=()=>shift(-7);$("#next").onclick=()=>shift(7);$("#now").onclick=()=>{calFrom=new Date().toISOString().slice(0,10);calendar()};
+    wireEvents(M(),calendar);
+  }catch(e){fail(e)}
+}
 function actionCard(a){
   const st={new:"",adding:`<span class="badge">sending to ALLGlance</span>`,added:`<span class="badge good">in ALLGlance</span>`,done:`<span class="badge good">done</span>`,dismissed:`<span class="badge">dismissed</span>`}[a.status]||"";
   return `<div class="card"><div>${esc(a.text)}${a.due?` <span class="badge">${esc(a.due)}</span>`:""}${st}</div>
    ${a.status==="new"?`<div class="row" style="margin-top:8px">${me.links.allglance?`<button class="btn small" data-act="${a.id}" data-do="add">Add to ALLGlance</button>`:""}
-   <button class="btn small" data-act="${a.id}" data-do="done">Done</button><button class="btn small" data-act="${a.id}" data-do="dismissed">Not a to-do</button></div>`:""}</div>`;
+   <button class="btn small" data-act="${a.id}" data-do="done">Done</button><button class="btn small" data-act="${a.id}" data-do="dismissed">Not a to-do</button></div>`
+   :a.status==="added"?`<div class="row" style="margin-top:8px"><button class="btn small" data-act="${a.id}" data-do="done">Done</button></div>`:""}</div>`;
 }
 function wireActions(el){el.querySelectorAll("[data-act]").forEach(b=>b.onclick=async()=>{try{await api("POST","/api/actions/"+b.dataset.act,{do:b.dataset.do});toast("Saved");render()}catch(e){toast(e.message)}})}
 async function todo(){
-  try{const r=await api("GET","/api/actions");
-    M().innerHTML=`<h2>To do</h2><p class="sub">Things you said you'd do. Nothing goes to ALLGlance without your tap, unless you turned on "add automatically".</p>${r.actions.length?r.actions.map(actionCard).join(""):`<p class="empty">Nothing yet.</p>`}`;
-    wireActions(M())}catch(e){fail(e)}
+  try{const [r,ag]=await Promise.all([api("GET","/api/actions"),api("GET","/api/allglance/tasks")]);
+    const mine=r.actions.filter(a=>a.status==="new"||a.status==="adding"),rest=r.actions.filter(a=>a.status!=="new"&&a.status!=="adding").slice(0,20);
+    M().innerHTML=`<h2>To do</h2><p class="sub">Things you said you'd do. Nothing goes to ALLGlance without your tap, unless you turned on "add automatically". Ticking one off here ticks it off in ALLGlance too, and the other way round.</p>
+     <h3>Heard by Omi</h3>${mine.length?mine.map(actionCard).join(""):`<p class="empty">Nothing new.</p>`}
+     ${ag.allglance?`<h3>In ALLGlance</h3>${ag.error?`<p class="err" role="alert">${esc(ag.error)}</p>`:""}
+       ${ag.tasks.length?ag.tasks.map(t=>`<div class="card row"><span style="flex:1">${esc(t.title)}${t.due_date?` <span class="badge">${esc(t.due_date)}</span>`:""} <span class="meta">${esc(t.source)}</span></span>
+        <button class="btn small" data-ag="${esc(t.source)}/${esc(t.id)}" aria-label="Done: ${esc(t.title)}">Done</button></div>`).join(""):`<p class="empty">Nothing open in ALLGlance.</p>`}`
+      :`<p class="meta">ALLGlance isn't set up for you, so only Omi's own to-dos show.</p>`}
+     ${rest.length?`<h3>Earlier</h3>`+rest.map(actionCard).join(""):""}`;
+    wireActions(M());
+    M().querySelectorAll("[data-ag]").forEach(b=>b.onclick=async()=>{try{await api("POST","/api/allglance/tasks/"+b.dataset.ag,{done:true});toast("Done in ALLGlance");todo()}catch(e){toast(e.message)}});
+  }catch(e){fail(e)}
 }
 async function devices(){
   try{const [d,k]=await Promise.all([api("GET","/api/devices"),api("GET","/api/keys")]);
@@ -174,8 +226,13 @@ async function devices(){
      <div class="card"><h3 style="margin-top:0">Pair a phone</h3><p>In the phone app, enter this server's address and a pairing code. A code works once, for 10 minutes.</p>
       <button class="btn primary" id="pc">Make a pairing code</button><div id="pco" aria-live="polite"></div></div>
      <h3>Pendants</h3>${d.devices.length?`<table><thead><tr><th>Pendant</th><th>Battery</th><th>Firmware</th><th>Last heard</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
-      ${d.devices.map(v=>`<tr><td>${esc(v.name||v.id)}</td><td>${v.battery<0?"unknown":v.battery+"%"}</td><td>${esc(v.firmware||"unknown")}</td><td>${v.last_seen?day(v.last_seen)+" "+hm(v.last_seen):"never"}</td>
+      ${d.devices.map(v=>`<tr><td>${esc(v.name||v.id)}</td><td>${v.battery<0?"unknown":v.battery+"%"}</td><td>${esc(v.firmware||"unknown")}${v.update?`<br><span class="badge good">${esc(v.update.version)} is out</span> <a href="${esc(v.update.url)}" target="_blank" rel="noopener">release</a>`:""}</td><td>${v.last_seen?day(v.last_seen)+" "+hm(v.last_seen):"never"}</td>
       <td><button class="btn small danger" data-dev="${esc(v.id)}" aria-label="Remove ${esc(v.name||v.id)}">Remove</button></td></tr>`).join("")}</tbody></table>`:`<p class="empty">No pendant has sent audio yet.</p>`}
+     ${d.devices.some(v=>v.update)?`<div class="card"><h3 style="margin-top:0">Updating the pendant</h3><p>Omi keeps your pendant on the stock firmware. To update it:</p>
+       <ol><li>On the phone, download the release's OTA zip (the "release" link above).</li><li>Stop Listening in the Omi app so the pendant is free.</li>
+       <li>Open Nordic's free "nRF Connect Device Manager" app, pick the pendant, tap Image → Firmware Upgrade, choose the zip, and start. Keep the phone close; it takes a few minutes.</li>
+       <li>Turn Listening back on. The new version shows here once the app reconnects.</li></ol>
+       ${d.devices.filter(v=>v.update&&v.update.min_first).map(v=>`<p class="meta">${esc(v.update.version)} needs ${esc(v.update.min_first)} or newer first.</p>`).join("")}</div>`:""}
      <h3>Keys</h3><p class="meta">Device keys belong to phones. A read key lets an app (FAITH, Hermes, getmytools) search your conversations over /mcp; it never changes anything.</p>
      ${k.keys.length?`<table><tbody>${k.keys.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.kind}</td><td>${x.last_used?"used "+day(x.last_used):"never used"}</td>
       <td><button class="btn small danger" data-key="${x.id}" aria-label="Remove key ${esc(x.name)}">Remove</button></td></tr>`).join("")}</tbody></table>`:""}
@@ -188,20 +245,35 @@ async function devices(){
   }catch(e){fail(e)}
 }
 async function settings(){
-  try{const r=await api("GET","/api/prefs");const p=r.prefs,l=r.links;
+  try{const [r,vv]=await Promise.all([api("GET","/api/prefs"),api("GET","/api/voices")]);const p=r.prefs,l=r.links,pd=p.pendant||{};
     const chk=(id,on,txt,ok,why)=>`<label class="check"><input type="checkbox" id="${id}" ${on?"checked":""} ${ok?"":"disabled"}> ${txt}${ok?"":` <span class="badge">${why}</span>`}</label>`;
     M().innerHTML=`<h2>Settings</h2><form id="pf" class="card">
      <label>Minutes of quiet that end a conversation (house default ${r.defaults.quiet_min})<input type="number" id="q" min="0" max="60" value="${p.quiet_min||0}"></label>
      <label>Days to keep audio (house default ${r.defaults.keep_audio}; 0 keeps none)<input type="number" id="ka" min="0" max="365" value="${p.keep_audio??r.defaults.keep_audio}"></label>
      ${chk("at",p.auto_tasks,"Add to-dos to ALLGlance automatically",l.allglance,"ALLGlance isn't set up for you")}
+     ${chk("ac",p.auto_calendar,"Add plans Omi hears to the ALLGlance calendar automatically",l.allglance,"ALLGlance isn't set up for you")}
+     ${chk("om",p.only_mine,"Only mine: set aside talk where my voice (\"This is me\" under Voices) never speaks",true,"")}
      ${chk("wk",p.wiki,"Save each conversation to my wiki folder",l.wiki,"the wiki isn't set up for you")}
      ${chk("rc",p.recap,"Send me an evening recap on Mattermost",l.mattermost,"Mattermost isn't set up for you")}
      <label>Recap hour (0 to 23)<input type="number" id="rh" min="0" max="23" value="${p.recap_hour||21}"></label>
      ${chk("ov",p.overseer??(me.person.role==="admin"),"Send my conversations to Overseer (house memory and training, redacted)",l.overseer,"Overseer isn't set up")}
+     <h3>Pendant</h3><p class="meta">The phone writes these to the pendant when it connects. You can change them in the app too.</p>
+     <label class="check"><input type="checkbox" role="switch" id="pm" ${pd.muted?"checked":""}> Mute the microphone</label>
+     <label>Light brightness: <span id="plv">${pd.light??"pendant's own"}</span><input type="range" id="pl" min="0" max="100" step="5" value="${pd.light??50}"></label>
+     <label>Mic gain (0 to 8): <span id="pgv">${pd.gain??"pendant's own"}</span><input type="range" id="pg" min="0" max="8" value="${pd.gain??6}"></label>
+     <label class="check"><input type="checkbox" id="pb" ${pd.buzz===false?"":"checked"}> Buzz the pendant when an answer is ready</label>
      <button class="btn primary">Save</button></form>
+     <div class="card"><h3 style="margin-top:0">Voices</h3>${vv.on?(vv.voices.length?`<p class="meta">Voices Omi told apart in your conversations. Name them; mark yours as you.</p>`+vv.voices.map(v=>`<form class="row" data-voice="${v.id}">
+       <input type="text" name="n" value="${esc(v.name)}" aria-label="Name for ${esc(v.name)}" style="max-width:220px"><label class="check" style="margin:0"><input type="checkbox" name="me" ${v.me?"checked":""}> This is me</label>
+       <span class="meta">heard ${v.count} time${v.count===1?"":"s"}</span><button class="btn small">Save</button></form>`).join(""):`<p class="empty">No voices yet.</p>`)
+       :`<p class="meta">Voice labels are off. Set OMI_VOICE_MODEL to a speaker model in Argos to turn them on.</p>`}</div>
      <form id="pw" class="card"><h3 style="margin-top:0">Password</h3><label>New password (12 characters or more)<input type="password" id="np" autocomplete="new-password"></label><button class="btn">Change password</button></form>`;
-    $("#pf").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/prefs",{quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,
-      wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked});toast("Saved")}catch(e){toast(e.message)}};
+    let touched={};$("#pl").oninput=e=>{$("#plv").textContent=e.target.value;touched.l=1};$("#pg").oninput=e=>{$("#pgv").textContent=e.target.value;touched.g=1};
+    $("#pf").onsubmit=async ev=>{ev.preventDefault();
+      const pend={...pd,muted:$("#pm").checked,buzz:$("#pb").checked};if(touched.l)pend.light=+$("#pl").value;if(touched.g)pend.gain=+$("#pg").value;
+      try{await api("PUT","/api/prefs",{...p,quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,auto_calendar:$("#ac").checked,only_mine:$("#om").checked,
+      wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked,pendant:pend});toast("Saved")}catch(e){toast(e.message)}};
+    M().querySelectorAll("form[data-voice]").forEach(f=>f.onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/voices/"+f.dataset.voice,{name:f.n.value,me:f.me.checked});toast("Saved");settings()}catch(e){toast(e.message)}});
     $("#pw").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/password",{password:$("#np").value});toast("Password changed. Sign in again.");me=null;render()}catch(e){toast(e.message)}};
   }catch(e){fail(e)}
 }
@@ -216,7 +288,18 @@ async function admin(){
      <form id="ap" class="card" style="margin-top:12px"><h3 style="margin-top:0">Add a person</h3><label>Name<input type="text" id="an" required></label>
       <label>Authentik username (optional)<input type="text" id="aa"></label><label>Password (optional with Authentik)<input type="password" id="apw" autocomplete="new-password"></label>
       <button class="btn primary">Add</button></form>
-     <h3>Waiting to send</h3><p>${Object.keys(s.outbox).length?Object.entries(s.outbox).map(([k,v])=>`${esc(k)}: ${v}`).join(", "):"Nothing waiting."}</p>`;
+     <h3>Models</h3><div class="card"><p>Argos ${s.argos_up?`<span class="badge good">answering</span>`:`<span class="badge bad">not answering</span>`} <span class="meta">${esc(s.argos_url)}</span></p>
+      <table><tbody><tr><td>Speech to text</td><td class="key">${esc(s.models.speech)}</td><td class="meta">OMI_STT_MODEL</td></tr>
+       <tr><td>Summaries and answers</td><td class="key">${esc(s.models.chat)}</td><td class="meta">OMI_MODEL</td></tr>
+       <tr><td>Search by meaning</td><td class="key">${esc(s.models.embed||"off")}</td><td class="meta">OMI_EMBED_MODEL</td></tr>
+       <tr><td>Voice labels</td><td class="key">${esc(s.models.voice||"off")}</td><td class="meta">OMI_VOICE_MODEL</td></tr></tbody></table>
+      <p class="meta">These are names in Argos. Point each one at a real model on Argos's Models page; Omi's calls show there under "omi" on the Callers page and wait in Argos's queue like any app's (summaries low priority, hold-to-ask high).</p></div>
+     <h3>Omi's queue</h3><div class="card"><p>${s.queue.pending_pieces} piece${s.queue.pending_pieces===1?"":"s"} waiting to be written down ·
+      ${s.queue.open_conversations} conversation${s.queue.open_conversations===1?"":"s"} open · ${s.queue.waiting_summary} waiting for a summary
+      ${s.queue.failed_summaries?` · <span class="badge bad">${s.queue.failed_summaries} summary failed</span>`:""}</p>
+      <p>Waiting to send: ${Object.keys(s.outbox).length?Object.entries(s.outbox).map(([k,v])=>`${esc(k)}: ${v}`).join(", "):"nothing."}</p>
+      ${s.queue.outbox_last_error?`<p class="meta">Last send error: ${esc(s.queue.outbox_last_error)}</p>`:""}</div>
+     <h3>Pendant firmware</h3><p class="meta">${s.firmware.on?(s.firmware.error?esc(s.firmware.error):"Checked for new stock firmware "+(s.firmware.checked&&!s.firmware.checked.startsWith("0001")?day(s.firmware.checked)+" "+hm(s.firmware.checked):"not yet")+". "+Object.entries(s.firmware.latest||{}).map(([k,v])=>`${esc(k)} ${esc(v.version)}`).join(", ")):"Firmware checks are off (OMI_FIRMWARE_CHECK=off)."}</p>`;
     $("#mcs").onchange=async e=>{await api("PUT","/api/model-calls",{on:e.target.checked});toast("Model calls "+(e.target.checked?"on":"off"));admin()};
     M().querySelectorAll("[data-pair]").forEach(b=>b.onclick=async()=>{const r=await api("POST","/api/pair-code",{person:+b.dataset.pair});
       $("#pairout").innerHTML=`<p>Code for that person's phone: <span class="code">${esc(r.code)}</span> (10 minutes)</p>`});

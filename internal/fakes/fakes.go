@@ -129,6 +129,8 @@ func (a *Argos) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/models"):
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]string{{"id": "whisper-1"}, {"id": "omi"}, {"id": "omi-embed"}, {"id": "speaker-embed"}}})
 	case strings.HasSuffix(r.URL.Path, "/audio/transcriptions"):
 		f, _, err := r.FormFile("file")
 		if err != nil {
@@ -144,7 +146,10 @@ func (a *Argos) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&in)
 		sys, user := in.Messages[0].Content, in.Messages[len(in.Messages)-1].Content
 		var ans string
-		if strings.Contains(sys, "wearable microphone") {
+		if strings.Contains(sys, "from a single day") {
+			n := strings.Count(user, "\n[")
+			ans = fmt.Sprintf(`{"title": "A day of %d talks", "summary": "Day: %s"}`, n, strings.ReplaceAll(strings.ReplaceAll(user, "\n", " "), `"`, "'"))
+		} else if strings.Contains(sys, "wearable microphone") {
 			ans = summarize(user)
 			if bad {
 				ans = "Sure! Here is a summary of the talk."
@@ -163,9 +168,31 @@ func (a *Argos) serve(w http.ResponseWriter, r *http.Request) {
 			data = append(data, map[string]any{"index": i, "embedding": Embed(t)})
 		}
 		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	case strings.HasPrefix(r.URL.Path, "/upstream/") && strings.HasSuffix(r.URL.Path, "/embed"):
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		wav, _ := io.ReadAll(f)
+		json.NewEncoder(w).Encode(map[string]any{"embedding": VoicePrint(Hear(wav))})
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// VoicePrint is the fake speaker model: lines 0, 2, 4, 6 are one voice and
+// 1, 3, 5, 7 another (the first line heard decides).
+func VoicePrint(said string) []float32 {
+	for i, l := range Lines {
+		if strings.HasPrefix(said, l) {
+			if i%2 == 0 {
+				return []float32{1, 0.1, 0, 0}
+			}
+			return []float32{0.1, 1, 0, 0}
+		}
+	}
+	return []float32{0, 0, 1, 0}
 }
 
 // Hear finds the tones in a WAV and returns their lines.
@@ -214,7 +241,14 @@ func summarize(transcript string) string {
 	all := strings.Join(lines, " ")
 	words := strings.Fields(all)
 	title := strings.Join(words[:min(5, len(words))], " ")
-	out := map[string]any{"title": title, "summary": "They talked: " + all, "action_items": []any{}, "memories": []string{}}
+	out := map[string]any{"title": title, "summary": "They talked: " + all, "action_items": []any{}, "memories": []string{}, "events": []any{}}
+	// "The conversation happened on Monday 2026-12-15." comes first
+	if i := strings.Index(transcript, "happened on "); i >= 0 {
+		f := strings.Fields(transcript[i+len("happened on "):])
+		if len(f) >= 2 && strings.Contains(all, Lines[7]) {
+			out["events"] = []any{map[string]any{"title": "Watch the game", "date": strings.TrimSuffix(f[1], "."), "time": "18:30", "minutes": 0}}
+		}
+	}
 	var acts []any
 	var mems []string
 	for _, l := range Lines {
@@ -273,10 +307,22 @@ type Recorder struct {
 	mu   sync.Mutex
 	Got  []Req
 	Fail bool
+	Done map[string]bool // ALLGlance: task id -> completed
+}
+
+// SetDone marks a fake ALLGlance task finished (as if ticked in ALLGlance).
+func (rc *Recorder) SetDone(id string, done bool) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.Done == nil {
+		rc.Done = map[string]bool{}
+	}
+	rc.Done[id] = done
 }
 
 type Req struct {
 	Path, Auth, Body string
+	Method           string
 }
 
 func NewRecorder() *Recorder {
@@ -284,8 +330,12 @@ func NewRecorder() *Recorder {
 	rc.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		rc.mu.Lock()
-		rc.Got = append(rc.Got, Req{r.URL.Path + "?" + r.URL.RawQuery, r.Header.Get("Authorization"), string(b)})
+		rc.Got = append(rc.Got, Req{r.URL.Path + "?" + r.URL.RawQuery, r.Header.Get("Authorization"), string(b), r.Method})
 		fail := rc.Fail
+		done := map[string]bool{}
+		for k, v := range rc.Done {
+			done[k] = v
+		}
 		rc.mu.Unlock()
 		if fail {
 			http.Error(w, "down", 503)
@@ -296,9 +346,18 @@ func NewRecorder() *Recorder {
 			var in struct{ Text string }
 			json.Unmarshal(b, &in)
 			fmt.Fprintf(w, "data: {\"type\":\"text\",\"delta\":\"FAITH heard: \"}\n\ndata: {\"type\":\"text\",\"delta\":%q}\n\ndata: {\"type\":\"done\"}\n\n", in.Text)
+		case strings.HasSuffix(r.URL.Path, "/api/allglance/tasks") && r.Method == "GET":
+			fmt.Fprintf(w, `{"vikunja":[{"source":"vikunja","id":"42","title":"order coffee filters","completed":%v},{"source":"vikunja","id":"43","title":"Take the bins out","completed":false}]}`, done["42"])
 		case strings.HasSuffix(r.URL.Path, "/api/allglance/tasks"):
 			w.WriteHeader(201)
+			if strings.Contains(string(b), `"dayglance"`) {
+				fmt.Fprint(w, `{"source":"dayglance","task":{"id":"7"}}`)
+				return
+			}
 			fmt.Fprint(w, `{"source":"vikunja","task":{"id":42}}`)
+		case strings.Contains(r.URL.Path, "/api/allglance/days/"):
+			date := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			fmt.Fprintf(w, `{"date":%q,"blocks":[{"id":1,"type":"task","title":"School pickup","date":%q,"start_time":"15:00","duration":30}],"tasks":{}}`, date, date)
 		case strings.HasSuffix(r.URL.Path, "/channels/direct"):
 			fmt.Fprint(w, `{"id":"dm1"}`)
 		case strings.Contains(r.URL.Path, "mcp"):

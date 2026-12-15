@@ -29,7 +29,7 @@ func main() {
 	fa := fakes.NewArgos()
 	ctx := context.Background()
 	s := &web.Server{DB: db}
-	ac := &argos.Client{URL: fa.URL + "/v1", STT: "whisper-1", Chat: "omi", Embed: "omi-embed", On: s.ModelsOn}
+	ac := &argos.Client{URL: fa.URL + "/v1", STT: "whisper-1", Chat: "omi", Embed: "omi-embed", Voice: "speaker-embed", On: s.ModelsOn}
 	s.H = house.New(db, ac, house.Config{Data: dir, KeepAudio: 7}, &house.Links{Token: func(string, string) string { return "" }})
 	s.H.Start(ctx, 2)
 	wiz, _ := db.AddPerson(ctx, "Wizard", "admin")

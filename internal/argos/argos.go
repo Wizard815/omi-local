@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -24,6 +25,7 @@ type Client struct {
 	STT   string // Argos name for speech to text (whisper-1)
 	Chat  string // Argos name for summaries and answers (omi)
 	Embed string // Argos name for embeddings (omi-embed); empty = no embeddings
+	Voice string // Argos name for speaker embeddings (speaker-embed); empty = no voice labels
 	On    func(context.Context) bool
 	HTTP  *http.Client
 }
@@ -142,6 +144,63 @@ func (c *Client) Embeddings(ctx context.Context, texts []string) ([][]float32, e
 		}
 	}
 	return vs, nil
+}
+
+// Ping says whether Argos answers its model list (for the House page). It is
+// not a model call, so it works with Model calls off.
+func (c *Client) Ping(ctx context.Context) bool {
+	if c.URL == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(c.URL, "/")+"/models", nil)
+	if err != nil {
+		return false
+	}
+	if c.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	req.Header.Set("X-Argos-App", "omi")
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 3 * time.Second}
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == 200
+}
+
+// SpeakerEmbed returns a voice print of a WAV from Argos's speaker model
+// (POST /upstream/<model>/embed, multipart file, {"embedding": [...]}). Without
+// a voice model it returns nil.
+func (c *Client) SpeakerEmbed(ctx context.Context, wav []byte) ([]float32, error) {
+	if c.Voice == "" {
+		return nil, nil
+	}
+	if err := c.ok(ctx); err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	fw, _ := w.CreateFormFile("file", "piece.wav")
+	fw.Write(wav)
+	w.Close()
+	root := *c
+	root.URL = strings.TrimSuffix(strings.TrimRight(c.URL, "/"), "/v1")
+	var out struct {
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := root.do(ctx, "/upstream/"+url.PathEscape(c.Voice)+"/embed", w.FormDataContentType(), b.Bytes(), "low", &out); err != nil {
+		return nil, err
+	}
+	if len(out.Embedding) == 0 {
+		return nil, errors.New("the voice model sent no embedding")
+	}
+	return out.Embedding, nil
 }
 
 // JSONObject cuts the first {...} out of a model answer (some models wrap

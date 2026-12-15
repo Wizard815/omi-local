@@ -70,7 +70,7 @@ func (l *Links) Status(person string) map[string]bool {
 }
 
 // Done hands a summarized conversation to the house.
-func (l *Links) Done(ctx context.Context, h *House, c store.Conversation, segs []store.Segment, s Summary, actions []int64) {
+func (l *Links) Done(ctx context.Context, h *House, c store.Conversation, segs []store.Segment, s Summary, actions, events []int64) {
 	p, err := h.DB.Person(ctx, c.Person)
 	if err != nil {
 		return
@@ -95,10 +95,15 @@ func (l *Links) Done(ctx context.Context, h *House, c store.Conversation, segs [
 			h.DB.Enqueue(ctx, fmt.Sprintf("allglance:%d:%d", c.Person, id), "{}")
 		}
 	}
+	if pr.AutoCalendar && st["allglance"] {
+		for _, id := range events {
+			h.DB.Enqueue(ctx, fmt.Sprintf("cal:%d:%d", c.Person, id), "{}")
+		}
+	}
 	if pr.Wiki && st["wiki"] {
 		when := time.UnixMilli(c.Start).In(h.Cfg.Loc)
 		body, _ := json.Marshal(map[string]any{"title": "Omi: " + s.Title, "date": when.Format("2006-01-02"),
-			"content": s.Summary + "\n\n" + transcript(segs, h.Cfg.Loc)})
+			"content": s.Summary + "\n\n" + h.transcript(ctx, c.Person, segs)})
 		h.DB.Enqueue(ctx, fmt.Sprintf("wiki:%d", c.Person), string(body))
 	}
 }
@@ -112,6 +117,18 @@ func (l *Links) AddTask(ctx context.Context, db *store.DB, person store.Person, 
 		return err
 	}
 	return db.Enqueue(ctx, fmt.Sprintf("allglance:%d:%d", person.ID, id), "{}")
+}
+
+// AddEvent queues one heard event for the person's ALLGlance calendar (the tap).
+func (l *Links) AddEvent(ctx context.Context, db *store.DB, person store.Person, e store.Event) error {
+	if !l.Status(person.Name)["allglance"] {
+		return errors.New("ALLGlance isn't set up for " + person.Name)
+	}
+	e.Status = "adding"
+	if err := db.SetEvent(ctx, e); err != nil {
+		return err
+	}
+	return db.Enqueue(ctx, fmt.Sprintf("cal:%d:%d", person.ID, e.ID), "{}")
 }
 
 // Flush sends what waits in the outbox.
@@ -169,6 +186,34 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 			return err
 		}
 		return db.SetAction(ctx, a.ID, personID, "added", fmt.Sprintf("%s:%v", out.Source, out.Task.ID))
+	case "cal":
+		e, err := db.Event(ctx, actionID, personID)
+		if err != nil || e.Status == "added" || e.Status == "dismissed" {
+			return nil
+		}
+		// dayGLANCE is the family calendar behind ALLGlance: "start" places it,
+		// a date alone with all_day makes an all-day item.
+		ev := map[string]any{"source": "dayglance", "title": e.Title, "notes": fmt.Sprintf("Heard by Omi (conversation %d)", e.Conversation)}
+		if e.Time != "" {
+			ev["start"] = e.Date + " " + e.Time
+			if e.Minutes > 0 {
+				ev["duration_minutes"] = e.Minutes
+			}
+		} else {
+			ev["start"], ev["all_day"] = e.Date, true
+		}
+		body, _ := json.Marshal(ev)
+		var out struct {
+			Source string `json:"source"`
+			Task   struct {
+				ID any `json:"id"`
+			} `json:"task"`
+		}
+		if err := l.post(ctx, strings.TrimRight(l.AllglanceURL, "/")+"/api/allglance/tasks", l.token("ALLGLANCE", person.Name), body, &out); err != nil {
+			return err
+		}
+		e.Status, e.Ref = "added", fmt.Sprintf("%s:%v", out.Source, out.Task.ID)
+		return db.SetEvent(ctx, e)
 	case "wiki":
 		var args map[string]any
 		json.Unmarshal([]byte(o.Body), &args)
@@ -176,6 +221,15 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 		return err
 	case "mm":
 		return l.dm(ctx, l.token("MATTERMOST_USER", person.Name), o.Body)
+	case "agdone":
+		// a to-do finished in Omi: tick it off where it lives in ALLGlance
+		a, err := db.Action(ctx, actionID, personID)
+		src, id, ok := strings.Cut(a.Ref, ":")
+		if err != nil || !ok || src == "" || id == "" {
+			return nil
+		}
+		body, _ := json.Marshal(map[string]any{"done": a.Status == "done"})
+		return l.send2(ctx, "PATCH", l.agURL("/tasks/"+src+"/"+id), l.token("ALLGLANCE", person.Name), body, nil)
 	}
 	return nil // unknown target: drop
 }
@@ -190,7 +244,15 @@ func dayOf(s string) string {
 }
 
 func (l *Links) post(ctx context.Context, url, token string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	return l.send2(ctx, "POST", url, token, body, out)
+}
+
+func (l *Links) send2(ctx context.Context, method, url, token string, body []byte, out any) error {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
 		return err
 	}

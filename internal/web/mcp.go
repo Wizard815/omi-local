@@ -14,7 +14,7 @@ import (
 var tools = []map[string]any{
 	{"name": "omi_search", "description": "Search this person's own conversations picked up by their Omi pendant, by words and meaning. Returns dated snippets with conversation ids.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]string{"type": "string"}}, "required": []string{"query"}}},
-	{"name": "omi_day", "description": "This person's day: conversation titles and summaries, marked moments and new action items. date is YYYY-MM-DD (default today).",
+	{"name": "omi_day", "description": "This person's day: the day summary, conversation titles and summaries, marked moments, plans heard and new action items. date is YYYY-MM-DD (default today).",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"date": map[string]string{"type": "string"}}}},
 	{"name": "omi_conversation", "description": "One conversation's summary and full transcript, by id.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]string{"type": "integer"}}, "required": []string{"id"}}},
@@ -101,9 +101,19 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprintf(&b, "%s: %d conversations\n", d.Date, len(d.Conversations))
+		if d.Summary != nil {
+			fmt.Fprintf(&b, "Day summary: %s. %s\n", d.Summary.Title, d.Summary.Summary)
+		}
 		for i := len(d.Conversations) - 1; i >= 0; i-- {
 			c := d.Conversations[i]
-			fmt.Fprintf(&b, "- [%d] %s %s: %s\n", c.ID, time.UnixMilli(c.Start).In(loc).Format("15:04"), c.Title, clip(c.Summary, 300))
+			mark := ""
+			if c.Mark > 0 {
+				mark = " (marked)"
+			}
+			fmt.Fprintf(&b, "- [%d] %s %s%s: %s\n", c.ID, time.UnixMilli(c.Start).In(loc).Format("15:04"), c.Title, mark, clip(c.Summary, 300))
+		}
+		for _, e := range d.Events {
+			fmt.Fprintf(&b, "- plan heard: %s %s %s\n", e.Date, e.Time, e.Title)
 		}
 		for _, m := range d.Moments {
 			fmt.Fprintf(&b, "- moment marked at %s\n", time.UnixMilli(m.At).In(loc).Format("15:04"))
