@@ -10,13 +10,23 @@ thinking is on the server.
 | `core` | plain Kotlin, no Android: the pendant protocol (`Proto.kt`), batching, the spool, the uploader rules. Unit tests in `core/src/test`. |
 | `app` | the service that holds the Bluetooth link (`PendantService.kt`), the server client, settings, the screen |
 
-Build: `cd android && ./gradlew :core:test assembleRelease`. The release
-APK is signed with the debug key (house use only). Package `house.omi`,
-Android 8 (API 26) and up.
+Build: `cd android && ./gradlew :core:test assembleRelease`. Package
+`house.omi`, Android 8 (API 26) and up.
 
-**Status (2026-12-15):** written but not yet compiled or run on a phone.
-The cloud session couldn't download Gradle plugins (Maven Central rate
-limit). Expect a first round of compile fixes.
+**Download:** CI puts `Omi-android.apk` on the `apps-latest` pre-release
+(from `main`) or `apps-next` (from the rebuild branch) under the repo's
+Releases. The server image is `ghcr.io/wizard815/omi-local:latest`
+(`:next` for the branch).
+
+**Signing:** set repository secrets `OMI_KEYSTORE_B64` (base64 of a
+keystore), `OMI_KEYSTORE_PASSWORD`, and optionally `OMI_KEY_ALIAS`
+(default `omi`) and `OMI_KEY_PASSWORD`. Without them the APK is signed with
+the CI machine's debug key, which changes every build, so Android makes you
+uninstall before each update. Make a key once with
+`keytool -genkeypair -keystore omi.jks -alias omi -keyalg RSA -validity 10000`.
+
+**Status (2026-12-15):** builds and passes its unit tests in CI; not yet
+run on a phone.
 
 ## What the app does
 

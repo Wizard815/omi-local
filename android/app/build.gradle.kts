@@ -12,15 +12,30 @@ android {
         applicationId = "house.omi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("OMI_VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("OMI_VERSION_NAME") ?: "0.1.0"
+    }
+
+    // Release builds are signed with your own key when OMI_KEYSTORE is set
+    // (CI: repository secret OMI_KEYSTORE_B64, docs/android.md). Without it the
+    // debug key signs, so it installs, but each CI build has a different debug
+    // key and Android then makes you uninstall before updating.
+    signingConfigs {
+        create("release") {
+            val ks = System.getenv("OMI_KEYSTORE")
+            if (!ks.isNullOrBlank()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("OMI_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMI_KEY_ALIAS") ?: "omi"
+                keyPassword = System.getenv("OMI_KEY_PASSWORD") ?: System.getenv("OMI_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so it installs without a keystore (home use).
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("OMI_KEYSTORE").isNullOrBlank()) signingConfigs.getByName("debug") else signingConfigs.getByName("release")
         }
     }
 
