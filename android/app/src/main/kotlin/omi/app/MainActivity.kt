@@ -215,6 +215,7 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     var listening by remember { mutableStateOf(settings.listening) }
     var speak by remember { mutableStateOf(settings.speakAnswers) }
     var skip by remember { mutableStateOf(settings.skipSilence) }
+    var wifi by remember { mutableStateOf(settings.wifiOnly) }
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val scanner = remember { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner }
@@ -318,6 +319,10 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(skip, { skip = it; settings.skipSilence = it }, Modifier.semantics { contentDescription = "Skip silence" })
             Text("Skip silence: don't send audio when nobody is talking (saves mobile data). On mobile data Omi sends every 30 seconds instead of every 2.")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(wifi, { wifi = it; settings.wifiOnly = it }, Modifier.semantics { contentDescription = "Wait for Wi-Fi" })
+            Text("Wait for Wi-Fi: on mobile data, keep audio on the phone and send it at home. Questions to Omi still go right away.")
         }
         OutlinedButton({
             PendantService.stop(ctx)

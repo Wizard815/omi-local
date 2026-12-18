@@ -454,9 +454,17 @@ class PendantService : Service() {
         while (scope.isActive) {
             delay(wait)
             if (!settings.paired || settings.deviceId.isEmpty()) continue
+            val onData = metered() && System.currentTimeMillis() > askUntil // a question's audio always goes
+            if (onData && settings.wifiOnly) {
+                // Audio stays in the spool (500 MB, days of talk) until Wi-Fi; buttons and battery are tiny.
+                sendEvents()
+                wait = 30_000L
+                AppState.update { it.copy(waiting = spool.count(), sdWaiting = sdSpool.count(), problem = "") }
+                continue
+            }
             val empty = uploader.round() and sdUploader.round()
             sendEvents()
-            val calm = if (metered() && System.currentTimeMillis() > askUntil) 30_000L else 2000L
+            val calm = if (onData) 30_000L else 2000L
             wait = if (empty || uploader.lastError.isEmpty()) calm else minOf(maxOf(wait, calm) * 2, 60_000L)
             AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, sdWaiting = sdSpool.count(), problem = uploader.lastError.ifEmpty { sdUploader.lastError }) }
         }
