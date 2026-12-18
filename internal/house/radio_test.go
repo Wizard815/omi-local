@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wizard815/omi-local/internal/fakes"
+	"github.com/wizard815/omi-local/internal/omi"
 	"github.com/wizard815/omi-local/internal/store"
 )
 
@@ -55,5 +57,36 @@ func TestHouse_PendantNewsGoesToRadioTowerOnce(t *testing.T) {
 	w.H.pendantNews(ctx, now.Add(5*time.Hour))
 	if len(news()) != 2 {
 		t.Fatal("news after the person turned it off")
+	}
+}
+
+func TestHouse_SDCardAudioLandsWhenItWasHeard(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	then := time.Now().Add(-2 * time.Hour).UnixMilli()
+	pcm := append(w.Pendant.PCM(0, 2000, 1500), w.Pendant.PCM(1, 2000, 1500)...)
+	body := omi.SDRecords(then, w.Pendant.Frames(pcm))
+	secs, err := w.H.IngestSD(ctx, w.Wiz.ID, SDBatch{Device: "wiz-p", Seq: 100, Codec: omi.CodecOpusFS320, Body: body})
+	if err != nil || secs < 6 {
+		t.Fatalf("%d s, %v", secs, err)
+	}
+	w.H.Wait()
+	segs, _ := w.DB.Between(ctx, w.Wiz.ID, 0, 1<<62)
+	if len(segs) != 2 || segs[0].Text != fakes.Lines[0] || segs[1].Text != fakes.Lines[1] {
+		t.Fatalf("segments: %+v", segs)
+	}
+	if d := segs[0].Start - then; d < -1500 || d > 1500 {
+		t.Fatalf("placed %d ms off its time", d)
+	}
+	// Sent again (the reply was lost): taken once.
+	if _, err := w.H.IngestSD(ctx, w.Wiz.ID, SDBatch{Device: "wiz-p", Seq: 100, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	w.H.Wait()
+	if segs, _ := w.DB.Between(ctx, w.Wiz.ID, 0, 1<<62); len(segs) != 2 {
+		t.Fatalf("sent twice: %d segments", len(segs))
+	}
+	if _, err := w.H.IngestSD(ctx, w.Wiz.ID, SDBatch{Device: "wiz-p", Seq: 200, Body: body[:10]}); err == nil {
+		t.Fatal("broken records taken")
 	}
 }

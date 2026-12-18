@@ -14,7 +14,12 @@ fun interface Poster {
  * would block the queue forever). A 401 or a network failure stops the round
  * and keeps everything for the next one.
  */
-class Uploader(private val spool: Spool, private val poster: Poster, private val device: () -> String) {
+class Uploader(
+    private val spool: Spool,
+    private val poster: Poster,
+    private val kind: String = "audio", // "sd" for SD card records
+    private val device: () -> String,
+) {
     var lastError: String = ""
         private set
     var sent: Long = 0
@@ -24,7 +29,7 @@ class Uploader(private val spool: Spool, private val poster: Poster, private val
     fun round(): Boolean {
         while (true) {
             val b = spool.oldest() ?: return true
-            val path = "/api/v1/audio?device=${enc(device())}&seq=${b.seq}&start=${b.start}&codec=${b.codec}"
+            val path = "/api/v1/$kind?device=${enc(device())}&seq=${b.seq}&start=${b.start}&codec=${b.codec}"
             val r = try {
                 poster.post(path, b.body, "application/octet-stream")
             } catch (e: Exception) {

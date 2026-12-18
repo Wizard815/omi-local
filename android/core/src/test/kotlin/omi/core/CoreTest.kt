@@ -43,7 +43,7 @@ class CoreTest {
             if (down) throw java.io.IOException("no route")
             paths += p
             if (p.contains("seq=2")) Reply(400, "bad") else Reply(200, "{}")
-        }, { "omi pendant" })
+        }, device = { "omi pendant" })
         assertTrue(!up.round())
         assertEquals(3, s.count())
         down = false
@@ -56,7 +56,7 @@ class CoreTest {
     @Test fun uploaderStopsOnUnknownKey() {
         val s = Spool(Files.createTempDirectory("spool").toFile())
         s.put(Batch(1, 1, 21, byteArrayOf(1, 0, 9), 1))
-        val up = Uploader(s, { _, _, _ -> Reply(401, "") }, { "p" })
+        val up = Uploader(s, { _, _, _ -> Reply(401, "") }, device = { "p" })
         assertTrue(!up.round())
         assertEquals(1, s.count())
         assertTrue(up.lastError.contains("Pair"))
@@ -92,5 +92,42 @@ class CoreTest {
         var ended = false
         repeat(80) { ended = silent.add(quiet, 1600) }
         assertTrue(ended && !silent.heard)
+    }
+
+    @Test fun sdSyncAsksReadsAndSpoolsWholeRecords() {
+        val writes = mutableListOf<ByteArray>()
+        val out = mutableListOf<Batch>()
+        val sd = SdSync({ writes += it }, { out += it }, perChunk = 2)
+        sd.start()
+        assertEquals(listOf<Byte>(0x10), writes[0].toList())
+        // info: read 7, write 10, capacity, dropped, record size 444
+        val info = ByteArray(31)
+        info[0] = 0x02
+        Sd.be64(7).copyInto(info, 1)
+        Sd.be64(10).copyInto(info, 9)
+        info[29] = (444 shr 8).toByte(); info[30] = (444 and 0xff).toByte()
+        sd.onNotify(info)
+        assertEquals(3L, sd.unread)
+        assertEquals((listOf<Byte>(0x11) + Sd.be64(7).toList()), writes[1].toList())
+        val begin = ByteArray(13); begin[0] = 0x05; Sd.be64(7).copyInto(begin, 1)
+        sd.onNotify(begin)
+        // three records split across notifications of 200 bytes
+        val all = ByteArray(3 * 444) { (it % 251).toByte() }
+        var at = 0
+        while (at < all.size) {
+            val n = minOf(200, all.size - at)
+            sd.onNotify(byteArrayOf(0x03) + all.copyOfRange(at, at + n))
+            at += n
+        }
+        assertEquals(1, out.size) // two records cut a chunk
+        assertEquals(7L, out[0].seq)
+        assertEquals(888, out[0].body.size)
+        val done = ByteArray(10); done[0] = 0x04
+        sd.onNotify(done)
+        assertEquals(2, out.size)
+        assertEquals(9L, out[1].seq)
+        assertEquals(all.copyOfRange(888, 1332).toList(), out[1].body.toList())
+        assertEquals(3L, sd.got)
+        assertEquals("", sd.problem)
     }
 }

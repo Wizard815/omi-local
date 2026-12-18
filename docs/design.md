@@ -183,10 +183,10 @@ they are written down. Old audio is cleaned once a day.
 
 ## Not done yet
 
-- **SD card sync.** The pendant can record to its SD card when the phone is
-  away. Its storage protocol changed between firmware versions; this waits on
-  knowing which firmware the pendant runs (the app shows it on the Devices
-  page).
+- **SD card sync** is built for CV1 firmware 3.0.21 (docs/android.md). It is
+  tested against records packed the way the firmware writes them, not on a
+  real pendant. Talk from the SD card lands at the time it was heard and
+  never starts an ask or a wake word.
 - **Radio Tower** needs its `omi` desk (radio-tower PR #1) before pendant
   news can post.
 - **Voices with a real model.** Voice labels, training and Only mine are

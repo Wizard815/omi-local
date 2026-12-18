@@ -68,6 +68,19 @@ func Quiet(ms int) []int16 {
 	return out
 }
 
+// Frames encodes PCM into 20 ms Opus frames (what the SD card keeps).
+func (p *Pendant) Frames(pcm []int16) [][]byte {
+	var out [][]byte
+	for i := 0; i+320 <= len(pcm); i += 320 {
+		b, err := p.enc.Encode(pcm[i : i+320])
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 // Packets encodes PCM into 20 ms Opus frames and frames them like the firmware.
 func (p *Pendant) Packets(pcm []int16) [][]byte {
 	var out [][]byte

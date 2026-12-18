@@ -84,6 +84,23 @@ run on a phone.
 | haptic (write) | `cab1ab96-2ea5-4f4d-bb56-874b72cfc984` in `cab1ab95-…` | 1 = 100 ms, 2 = 300 ms, 3 = 500 ms |
 | device info | `180a` / `2a24` model, `2a26` firmware | |
 
-SD card sync (storage service `30295780-…`) is not done: its protocol
-differs between firmware versions. The Devices page shows the pendant's
-firmware once the app has connected; that decides which one to build.
+### SD card sync (CV1 firmware 3.0.21)
+
+The pendant records to its SD card only while no phone is connected, and
+only once its clock is set (the app writes the time on every connect). On
+connect, after audio starts, the app:
+
+1. turns on notifications of the storage control characteristic
+   `30295781-4301-eabd-2904-2849adfeae43` (service `30295780-…`);
+2. writes `0x10` (info). The answer `0x02` gives read seq, write seq,
+   capacity, dropped and the record size (444);
+3. writes `0x11` + the read seq (8 bytes, big endian). The pendant sends
+   `0x05` (start seq, count), then `0x03` + data, then `0x04` (status, next
+   seq);
+4. cuts the data into 444-byte records and spools 64 at a time in `sd/`
+   (up to 1 GB), which go to `POST /api/v1/sd`.
+
+The pendant frees records as they reach the phone, so they're spooled
+straight away. Other firmware may use another layout. If the record size
+isn't 444, the app says so and reads nothing. This hasn't been tried on a
+real pendant yet.

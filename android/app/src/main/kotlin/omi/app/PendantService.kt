@@ -32,6 +32,8 @@ import omi.core.Batch
 import omi.core.Batcher
 import omi.core.Json
 import omi.core.Proto
+import omi.core.Sd
+import omi.core.SdSync
 import omi.core.Spool
 import omi.core.Uploader
 import org.json.JSONObject
@@ -52,6 +54,9 @@ class PendantService : Service() {
     private lateinit var spool: Spool
     private lateinit var batcher: Batcher
     private lateinit var uploader: Uploader
+    private lateinit var sdSpool: Spool
+    private lateinit var sdUploader: Uploader
+    private lateinit var sd: SdSync
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = ConcurrentLinkedQueue<String>()
     private val bleThread = HandlerThread("omi-ble").apply { start() }
@@ -73,6 +78,10 @@ class PendantService : Service() {
         spool = Spool(File(filesDir, "spool"))
         batcher = Batcher({ settings.nextSeq() })
         uploader = Uploader(spool, server) { settings.deviceId }
+        // The SD card: what the pendant kept while the phone was away.
+        sdSpool = Spool(File(filesDir, "sd"), maxBytes = 1024L * 1024 * 1024)
+        sdUploader = Uploader(sdSpool, server, "sd") { settings.deviceId }
+        sd = SdSync({ v -> ble.post { write(Sd.SERVICE, Sd.CONTROL, v) } }, { b -> sdSpool.put(b) })
         tts = TextToSpeech(this) {}
         startInForeground("Starting")
         scope.launch { uploadLoop() }
@@ -192,6 +201,7 @@ class PendantService : Service() {
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                     AppState.update { it.copy(pendant = "Pendant out of reach, waiting for it", connected = false) }
                     flushBatch()
+                    sd.lost()
                     events.add(Json.STOPPED)
                     g.close()
                     gatt = null
@@ -227,7 +237,12 @@ class PendantService : Service() {
                     read(Proto.SERVICE_SETTINGS, Proto.GAIN)
                     scope.launch { pullSettings() }
                 }
-                notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA) // last: audio starts flowing
+                notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA) // audio starts flowing
+                if (g.getService(Sd.SERVICE) != null) {
+                    // Then the SD card: the firmware records there only while no phone is connected.
+                    notify(Sd.SERVICE, Sd.CONTROL)
+                    queue { sd.start(); false }
+                }
                 AppState.update { it.copy(pendant = "Listening", connected = true, problem = "") }
                 notifyStatus()
             }
@@ -263,6 +278,7 @@ class PendantService : Service() {
             Proto.AUDIO_CODEC -> if (v.isNotEmpty()) {
                 batcher.cut()?.let { spool.put(it) } // a new codec starts a new batch
                 batcher.codec = v[0].toInt() and 0xff
+                sd.codec = batcher.codec
                 AppState.update { it.copy(codec = batcher.codec) }
             }
             Proto.MODEL -> model = String(v).trim()
@@ -365,6 +381,10 @@ class PendantService : Service() {
                 scope.launch { sendEvents() }
             }
             Proto.BATTERY_LEVEL -> battery(v)
+            Sd.CONTROL -> {
+                sd.onNotify(v)
+                AppState.update { it.copy(sdUnread = maxOf(0L, sd.unread - sd.got), sdGot = sd.got, problem = sd.problem.ifEmpty { it.problem }) }
+            }
         }
     }
 
@@ -379,10 +399,10 @@ class PendantService : Service() {
         while (scope.isActive) {
             delay(wait)
             if (!settings.paired || settings.deviceId.isEmpty()) continue
-            val empty = uploader.round()
+            val empty = uploader.round() and sdUploader.round()
             sendEvents()
             wait = if (empty || uploader.lastError.isEmpty()) 2000L else minOf(wait * 2, 60_000L)
-            AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, problem = uploader.lastError) }
+            AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, sdWaiting = sdSpool.count(), problem = uploader.lastError.ifEmpty { sdUploader.lastError }) }
         }
     }
 

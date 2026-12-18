@@ -9,6 +9,7 @@ All JSON. Errors are `{"error": "plain words"}`.
 | Route | What |
 |---|---|
 | `POST /api/v1/pair` | `{"code":"123456","name":"Pixel"}` → `{"key","person"}`. No key needed. One use, ten minutes; ten wrong codes cancel every open code. |
+| `POST /api/v1/sd?device=&seq=&codec=` | SD card records as the pendant keeps them: 444 bytes each (UTC second, big endian, then length-prefixed Opus frames). `seq` is the pendant's number for the first record; a repeat is ignored. Up to 2 MB. Answers `{"seconds"}` |
 | `POST /api/v1/audio?device=&seq=&start=&codec=` | body: packets, each a 2-byte little-endian length then the packet as the pendant sent it (header included). `Content-Encoding: gzip` is fine. `start` is unix ms of the first packet; `seq` only goes up per device, and a repeat is ignored. At most about a minute per batch (413 past that). |
 | `POST /api/v1/events` | `{"device","events":[…]}`; event types `battery` (`level`), `info` (`model`, `firmware`, `name`, `codec`), `button` (`code` 1–5, `at` ms), `stopped`. Answers `{"said":[…]}` for button results. 409 if the pendant belongs to someone else. |
 | `GET /api/v1/live?after=&asks_after=` | newest pieces written down, and hold-to-ask answers |

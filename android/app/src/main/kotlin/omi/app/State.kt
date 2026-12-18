@@ -12,6 +12,9 @@ data class Status(
     val packets: Long = 0,
     val waiting: Int = 0,
     val sent: Long = 0,
+    val sdUnread: Long = 0, // SD card records the pendant still holds
+    val sdGot: Long = 0, // SD card records read this session
+    val sdWaiting: Int = 0, // SD card chunks waiting on the phone
     val problem: String = "",
     val live: List<String> = emptyList(),
     val answer: String = "",

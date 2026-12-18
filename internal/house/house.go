@@ -119,6 +119,7 @@ type job struct {
 	person int64
 	device string
 	piece  audio.Piece
+	old    bool // from the SD card: heard earlier, so no wake words
 }
 
 func New(db *store.DB, a *argos.Client, cfg Config, links *Links) *House {
@@ -352,7 +353,9 @@ func (h *House) transcribe(ctx context.Context, j job) {
 	}
 	if !pending {
 		h.labelVoice(ctx, j.person, j.device, j.piece.Start, j.piece.End, wav)
-		h.heardWake(ctx, j.person, j.device, j.piece.Start, j.piece.End, text)
+		if !j.old {
+			h.heardWake(ctx, j.person, j.device, j.piece.Start, j.piece.End, text)
+		}
 	}
 }
 

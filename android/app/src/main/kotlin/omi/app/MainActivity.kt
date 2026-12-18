@@ -254,6 +254,9 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Sending", style = MaterialTheme.typography.titleMedium)
         Text("${s.packets} packets heard, ${s.sent} batches sent, ${s.waiting} waiting on the phone")
+        if (s.sdUnread > 0 || s.sdGot > 0 || s.sdWaiting > 0) {
+            Text("SD card: ${s.sdGot} pieces read, ${s.sdUnread} still on the pendant, ${s.sdWaiting} chunks waiting to send")
+        }
         if (s.problem.isNotEmpty()) Text(s.problem, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton({
             scope.launch {

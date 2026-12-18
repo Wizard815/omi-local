@@ -70,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	// phone (device key)
 	m.HandleFunc("POST /api/v1/pair", s.pair)
 	m.HandleFunc("POST /api/v1/audio", s.device(s.audio))
+	m.HandleFunc("POST /api/v1/sd", s.device(s.sdAudio))
 	m.HandleFunc("POST /api/v1/events", s.device(s.events))
 	m.HandleFunc("GET /api/v1/live", s.device(s.live))
 	m.HandleFunc("GET /api/v1/me", s.device(s.me))
@@ -388,6 +389,36 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "packets": len(packets)})
+}
+
+// sdAudio takes SD card records the phone read from the pendant
+// (?device=&seq=&codec=, body: 444-byte records as the pendant keeps them).
+func (s *Server) sdAudio(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	dev := clipName(q.Get("device"))
+	seq, err := strconv.ParseInt(q.Get("seq"), 10, 64)
+	codec, _ := strconv.Atoi(q.Get("codec"))
+	if dev == "" || err != nil || seq < 0 {
+		fail(w, 400, "Give device and seq (the pendant's number for the first record)")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+	if err != nil {
+		fail(w, 413, "That batch is too big; send at most 2 MB at a time")
+		return
+	}
+	p := person(r)
+	ctx := r.Context()
+	if err := s.DB.SeeDevice(ctx, store.Device{ID: dev, Person: p.ID, Codec: codec, Battery: -1}); err != nil {
+		fail(w, 409, err.Error())
+		return
+	}
+	secs, err := s.H.IngestSD(ctx, p.ID, house.SDBatch{Device: dev, Seq: seq, Codec: codec, Body: raw})
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "seconds": secs})
 }
 
 func splitPackets(b []byte) ([][]byte, error) {

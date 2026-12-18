@@ -18,6 +18,7 @@ import (
 	"github.com/wizard815/omi-local/internal/argos"
 	"github.com/wizard815/omi-local/internal/fakes"
 	"github.com/wizard815/omi-local/internal/house"
+	"github.com/wizard815/omi-local/internal/omi"
 	"github.com/wizard815/omi-local/internal/store"
 )
 
@@ -324,4 +325,30 @@ func TestHTTP_PairingCodesCannotBeGuessed(t *testing.T) {
 	}
 	// a fresh code works again
 	r.pairPhone(wiz, 0)
+}
+
+func TestHTTP_PhoneSendsTheSDCard(t *testing.T) {
+	r := newRig(t)
+	wiz := r.client("Wizard", "wizard-password-1")
+	key := r.pairPhone(wiz, 0)
+	auth := map[string]string{"Authorization": "Bearer " + key}
+	pend, _ := fakes.NewPendant()
+	defer pend.Close()
+	then := time.Now().Add(-3 * time.Hour).UnixMilli()
+	b := omi.SDRecords(then, pend.Frames(pend.PCM(2, 1500, 1200)))
+	path := "/api/v1/sd?device=pendant-AA&seq=40&codec=21"
+	if res := r.do(nil, "POST", path, b, auth); res.StatusCode != 200 {
+		t.Fatalf("sd %d %s", res.StatusCode, read(res, nil))
+	}
+	if res := r.do(nil, "POST", path, b[:30], auth); res.StatusCode != 400 {
+		t.Fatalf("broken records: %d", res.StatusCode)
+	}
+	if res := r.do(nil, "POST", "/api/v1/sd?device=pendant-AA&seq=41", b, nil); res.StatusCode != 401 {
+		t.Fatalf("no key: %d", res.StatusCode)
+	}
+	r.S.H.Wait()
+	segs, _ := r.DB.Between(context.Background(), r.Wiz.ID, 0, 1<<62)
+	if len(segs) != 1 || segs[0].Text != fakes.Lines[2] || segs[0].Start > then+2000 {
+		t.Fatalf("segments %+v", segs)
+	}
 }
