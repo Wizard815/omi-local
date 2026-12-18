@@ -22,10 +22,14 @@ class SilenceGate(
     fun offer(b: Batch): List<Batch> {
         val frames = frameSizes(b.body)
         if (frames.isEmpty()) return listOf(b)
+        // Learn the room first and send everything meanwhile. Learning isn't talk,
+        // so it doesn't start the after-talk countdown.
+        val learning = sizes.size < 150
         frames.forEach { sizes.addLast(it); if (sizes.size > 1500) sizes.removeFirst() } // about 30 s
+        if (learning) { val out = listOfNotNull(held, b); held = null; return out }
         val floor = sizes.sorted()[sizes.size / 10]
         val loud = frames.count { it > floor * 1.6 + 6 }
-        val talk = loud >= frames.size * minLoud || sizes.size < 150 // learn first: send while it learns
+        val talk = loud >= frames.size * minLoud
         return when {
             talk -> { tail = after; val out = listOfNotNull(held, b); held = null; out }
             tail > 0 -> { tail--; listOf(b) }
