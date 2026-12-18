@@ -149,6 +149,7 @@ func serve(db *store.DB, data string) {
 		OverseerURL: env("OMI_OVERSEER_URL", ""), OverseerToken: env("OMI_OVERSEER_TOKEN", ""),
 		FaithURL: env("OMI_FAITH_URL", ""), AllglanceURL: env("OMI_ALLGLANCE_URL", ""), WikiURL: env("OMI_WIKI_URL", ""),
 		MattermostURL: env("OMI_MATTERMOST_URL", ""), MattermostToken: env("OMI_MATTERMOST_TOKEN", ""), MattermostBotID: env("OMI_MATTERMOST_BOT_ID", ""),
+		RadioURL: env("OMI_RADIO_URL", ""), RadioKey: env("OMI_RADIO_KEY", ""),
 	}
 	h := house.New(db, ac, house.Config{Data: data, Quiet: time.Duration(envInt("OMI_QUIET_MIN", 2)) * time.Minute,
 		KeepAudio: envInt("OMI_KEEP_AUDIO_DAYS", 7), Loc: loc, DayAt: envInt("OMI_DAY_HOUR", 21)}, links)

@@ -72,6 +72,7 @@ type Prefs struct {
 	Recap        bool     `json:"recap,omitempty"`         // evening recap by Mattermost DM
 	RecapHour    int      `json:"recap_hour,omitempty"`    // 21 by default
 	Overseer     *bool    `json:"overseer,omitempty"`      // nil = on for admins, off for members
+	Radio        *bool    `json:"radio,omitempty"`         // pendant news to Radio Tower; nil = on for admins, off for members
 	Pendant      *Pendant `json:"pendant,omitempty"`       // settings the phone writes to the pendant
 }
 
@@ -89,6 +90,7 @@ type House struct {
 	FW    *FirmwareWatch
 
 	mu      sync.Mutex
+	newsAt  time.Time // last pendant news check (radio.go)
 	voiceMu sync.Mutex
 	streams map[string]*stream
 	work    chan job
@@ -365,6 +367,7 @@ func (h *House) Tick(ctx context.Context, now time.Time) {
 	h.daySummaries(ctx, now)
 	h.syncTasks(ctx, now)
 	h.FW.Check(ctx, now)
+	h.pendantNews(ctx, now)
 	if h.Links != nil {
 		h.Links.Flush(ctx, h.DB)
 		h.recaps(ctx, now)

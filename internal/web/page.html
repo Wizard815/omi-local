@@ -273,6 +273,7 @@ async function settings(){
      ${chk("rc",p.recap,"Send me an evening recap on Mattermost",l.mattermost,"Mattermost isn't set up for you")}
      <label>Recap hour (0 to 23)<input type="number" id="rh" min="0" max="23" value="${p.recap_hour||21}"></label>
      ${chk("ov",p.overseer??(me.person.role==="admin"),"Send my conversations to Overseer (house memory and training, redacted)",l.overseer,"Overseer isn't set up")}
+     ${chk("rt",p.radio??(me.person.role==="admin"),"Tell Radio Tower about my pendant: battery low, gone quiet, firmware update (never anything it heard)",l.radio,"Radio Tower isn't set up")}
      <h3>Pendant</h3><p class="meta">The phone writes these to the pendant when it connects. You can change them in the app too.
       The stock pendant's light is blue when it's connected to the phone, red when it isn't, and green while charging. Its colour can't be changed from the app; its brightness can.</p>
      <label>Pendant double tap<select id="dt"><option value="pause" ${p.double_tap!=="moment"?"selected":""}>Pause or resume recording</option><option value="moment" ${p.double_tap==="moment"?"selected":""}>Mark a moment</option></select></label>
@@ -298,7 +299,7 @@ async function settings(){
     $("#pf").onsubmit=async ev=>{ev.preventDefault();
       const pend={...pd,muted:$("#pm").checked,buzz:$("#pb").checked,paused_light:+$("#pp").value};if(touched.l)pend.light=+$("#pl").value;if(touched.g)pend.gain=+$("#pg").value;
       try{await api("PUT","/api/prefs",{...p,quiet_min:+$("#q").value,keep_audio:+$("#ka").value,auto_tasks:$("#at").checked,auto_calendar:$("#ac").checked,only_mine:$("#om").checked,wake:$("#wake").checked,double_tap:$("#dt").value,
-      wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked,pendant:pend});toast("Saved")}catch(e){toast(e.message)}};
+      wiki:$("#wk").checked,recap:$("#rc").checked,recap_hour:+$("#rh").value,overseer:$("#ov").checked,radio:$("#rt").checked,pendant:pend});toast("Saved")}catch(e){toast(e.message)}};
     M().querySelectorAll("form[data-voice]").forEach(f=>f.onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/voices/"+f.dataset.voice,{name:f.n.value,me:f.me.checked});toast("Saved");settings()}catch(e){toast(e.message)}});
     $("#pw").onsubmit=async ev=>{ev.preventDefault();try{await api("PUT","/api/password",{password:$("#np").value});toast("Password changed. Sign in again.");me=null;render()}catch(e){toast(e.message)}};
   }catch(e){fail(e)}

@@ -161,6 +161,7 @@ then doubles up to an hour, and gives up after 48 tries (about two days).
 | ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 10 minutes, tasks done in ALLGlance are marked done in Omi, and Done in Omi is sent back. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV; plan edits are sent when made | the person's `OMI_ALLGLANCE_<NAME>` |
 | wiki | each summarized conversation as a source in the person's folder (`wiki` pref, `memory_add_source`) | the person's `OMI_WIKI_<NAME>` |
 | Mattermost | evening recap DM from the bot (`recap`, at `recap_hour`) | bot token; the person's `OMI_MATTERMOST_USER_<NAME>` |
+| Radio Tower | pendant news only: battery at 15% or less, not heard from for 2 hours, a firmware update. Once each, checked every 5 minutes, in Wizard's office. Never anything heard. Its desk can post but not read | `OMI_RADIO_KEY`; on for admins, members opt in |
 | FAITH | hold-to-ask only, live, not through the outbox | the person's `OMI_FAITH_<NAME>` |
 
 `<NAME>` is the person's name in capitals with anything but letters and
@@ -186,8 +187,8 @@ they are written down. Old audio is cleaned once a day.
   away. Its storage protocol changed between firmware versions; this waits on
   knowing which firmware the pendant runs (the app shows it on the Devices
   page).
-- **Radio Tower.** Omi has no desk there yet. Radio Tower refuses unknown
-  desks, so it needs an `omi` desk added on its side first.
+- **Radio Tower** needs its `omi` desk (radio-tower PR #1) before pendant
+  news can post.
 - **Voices with a real model.** Voice labels, training and Only mine are
   tested with a stand-in voice model only. Argos's `speaker-embed`
   (resemblyzer) is the default; it hasn't been tried on pendant audio.

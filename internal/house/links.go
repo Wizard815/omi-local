@@ -28,6 +28,7 @@ type Links struct {
 	WikiURL                        string // wiki /family-mcp with the person's own member token
 	MattermostURL, MattermostToken string // the omi bot; DMs only
 	MattermostBotID                string
+	RadioURL, RadioKey             string // Radio Tower POST /v1/posts with the omi desk key (pendant news)
 
 	// Token finds a per-person secret: kind is FAITH, ALLGLANCE, WIKI or
 	// MATTERMOST_USER, read from OMI_<KIND>_<NAME>. Tests swap it.
@@ -65,6 +66,7 @@ func (l *Links) Status(person string) map[string]bool {
 		"faith":      l.FaithURL != "" && l.token("FAITH", person) != "",
 		"allglance":  l.AllglanceURL != "" && l.token("ALLGLANCE", person) != "",
 		"wiki":       l.WikiURL != "" && l.token("WIKI", person) != "",
+		"radio":      l.RadioURL != "" && l.RadioKey != "",
 		"mattermost": l.MattermostURL != "" && l.MattermostToken != "" && l.token("MATTERMOST_USER", person) != "",
 	}
 }
@@ -161,6 +163,11 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 		person = p
 	}
 	switch kind {
+	case "radio":
+		if l.RadioURL == "" {
+			return errors.New("Radio Tower isn't set up")
+		}
+		return l.post(ctx, strings.TrimRight(l.RadioURL, "/")+"/v1/posts", l.RadioKey, []byte(o.Body), nil)
 	case "overseer":
 		if l.OverseerURL == "" {
 			return errors.New("Overseer isn't set up")

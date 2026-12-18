@@ -63,6 +63,7 @@ Set the URL for each link you want, then a token per person (see
 | ALLGlance | `OMI_ALLGLANCE_URL`, `OMI_ALLGLANCE_<NAME>` (`alg_` token) | to-dos |
 | wiki | `OMI_WIKI_URL` (the bridge's `/family-mcp`), `OMI_WIKI_<NAME>` | turned on per person |
 | Mattermost | `OMI_MATTERMOST_URL`, `OMI_MATTERMOST_TOKEN`, `OMI_MATTERMOST_BOT_ID`, `OMI_MATTERMOST_USER_<NAME>` (their user id) | evening recap |
+| Radio Tower | `OMI_RADIO_URL`, `OMI_RADIO_KEY` (`radio-tower key omi`) | pendant news only (battery at 15%, quiet 2 h, firmware), in the office; admins on, members opt in |
 
 ## 5. Read keys for other tools
 
