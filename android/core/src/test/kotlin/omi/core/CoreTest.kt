@@ -130,4 +130,25 @@ class CoreTest {
         assertEquals(3L, sd.got)
         assertEquals("", sd.problem)
     }
+
+    private fun batchOf(seq: Long, sizes: List<Int>): Batch {
+        val out = java.io.ByteArrayOutputStream()
+        for (n in sizes) { out.write((n + 3) and 0xff); out.write(((n + 3) shr 8) and 0xff); out.write(ByteArray(n + 3)) }
+        return Batch(seq, seq * 2000, 21, out.toByteArray(), sizes.size)
+    }
+
+    @Test fun silenceGateDropsQuietButKeepsTheEdgesOfTalk() {
+        val g = SilenceGate()
+        var seq = 0L
+        val quiet = List(100) { 12 + it % 3 }
+        val talk = List(100) { if (it % 2 == 0) 70 else 13 }
+        repeat(2) { assertEquals(1, g.offer(batchOf(++seq, quiet)).size) } // still learning the room
+        repeat(5) { assertEquals(0, g.offer(batchOf(++seq, quiet)).size) } // quiet: dropped
+        val out = g.offer(batchOf(++seq, talk))
+        assertEquals(listOf(7L, 8L), out.map { it.seq }) // the quiet batch before talk goes too
+        assertEquals(1, g.offer(batchOf(++seq, quiet)).size) // and two after
+        assertEquals(1, g.offer(batchOf(++seq, quiet)).size)
+        assertEquals(0, g.offer(batchOf(++seq, quiet)).size)
+        assertTrue(g.dropped >= 4)
+    }
 }

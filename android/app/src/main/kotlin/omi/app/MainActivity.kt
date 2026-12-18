@@ -72,6 +72,9 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() { super.onResume(); AppState.update { it.copy(visible = true) } }
+    override fun onPause() { AppState.update { it.copy(visible = false) }; super.onPause() }
 }
 
 private fun permissions(): Array<String> = when {
@@ -148,6 +151,8 @@ fun PendantSettingsCard(settings: Settings) {
             Text(if (muted) "Microphone muted" else "Microphone on")
         }
         Text("Light brightness: $light%" + if (s.light >= 0 && s.light != light) " (pendant says ${s.light}%)" else "")
+        if (muted) Text("Paused now, so the light shows \"Light while paused\" below. This one comes back when you resume.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("A dimmer light saves the pendant's battery.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Slider(light.toFloat(), { light = it.toInt() }, valueRange = 0f..100f, steps = 9,
             onValueChangeFinished = { settings.light = light; save("light", light) },
             modifier = Modifier.semantics { contentDescription = "Light brightness" })
@@ -205,6 +210,7 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     var finding by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(settings.listening) }
     var speak by remember { mutableStateOf(settings.speakAnswers) }
+    var skip by remember { mutableStateOf(settings.skipSilence) }
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val scanner = remember { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner }
@@ -255,7 +261,8 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     } }
     Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Sending", style = MaterialTheme.typography.titleMedium)
-        Text("${s.packets} packets heard, ${s.sent} batches sent, ${s.waiting} waiting on the phone")
+        Text("${s.packets} packets heard, ${s.sent} batches sent, ${s.waiting} waiting on the phone" + if (s.skipped > 0) ", ${s.skipped} quiet ones not sent" else "")
+        if (s.muted) Text("Paused: the pendant isn't sending audio.")
         if (s.sdUnread > 0 || s.sdGot > 0 || s.sdWaiting > 0) {
             Text("SD card: ${s.sdGot} pieces read, ${s.sdUnread} still on the pendant, ${s.sdWaiting} chunks waiting to send")
         }
@@ -303,6 +310,10 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(speak, { speak = it; settings.speakAnswers = it })
             Text("Read answers aloud")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(skip, { skip = it; settings.skipSilence = it }, Modifier.semantics { contentDescription = "Skip silence" })
+            Text("Skip silence: don't send audio when nobody is talking (saves mobile data). On mobile data Omi sends every 30 seconds instead of every 2.")
         }
         OutlinedButton({
             PendantService.stop(ctx)

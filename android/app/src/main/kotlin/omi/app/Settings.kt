@@ -24,6 +24,9 @@ class Settings(ctx: Context) {
     var listening: Boolean
         get() = p.getBoolean("listening", true)
         set(v) = p.edit().putBoolean("listening", v).apply()
+    var skipSilence: Boolean // keep room noise on the phone (saves mobile data)
+        get() = p.getBoolean("skip_silence", true)
+        set(v) = p.edit().putBoolean("skip_silence", v).apply()
     var speakAnswers: Boolean
         get() = p.getBoolean("speak", true)
         set(v) = p.edit().putBoolean("speak", v).apply()

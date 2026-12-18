@@ -68,6 +68,26 @@ run on a phone.
   pendant's state, and a Mark button. Refreshed by the service about once a
   minute and by Android every 30 minutes.
 
+## Data and battery
+
+- **Pause on 3.0.21.** That firmware has no mute switch (19b10015 came in
+  3.0.24). Pausing there turns the audio notifications off at the pendant, so
+  its radio stops sending; resume turns them back on. Packets still in flight
+  are dropped. Newer firmware mutes itself.
+- **Skip silence** (on by default, Pendant tab). The pendant's Opus is variable
+  bitrate, so quiet frames are small. `SilenceGate` learns the room's quiet
+  size and keeps a batch on the phone when under 5% of its frames are louder.
+  The quiet batch before talk and two after it still go, so words aren't
+  clipped. If it drops talk in a loud room, switch it off.
+- **Bluetooth** runs at high priority only while setting up and reading the SD
+  card, then balanced.
+- **Uploads** go every 2 s on Wi-Fi and every 30 s on mobile data (fast again
+  for 90 s after a question). Live text polls every 4 s while Omi is on
+  screen or an answer is due, otherwise once a minute. Pendant settings made
+  on the web page arrive within 15 minutes.
+- **Light.** While paused the pendant shows "Light while paused", not the
+  normal brightness. A dim light saves the pendant's battery.
+
 ## The pendant protocol (stock firmware)
 
 | Service / characteristic | UUID | Use |

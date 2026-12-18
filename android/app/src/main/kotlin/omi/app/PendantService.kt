@@ -34,6 +34,7 @@ import omi.core.Json
 import omi.core.Proto
 import omi.core.Sd
 import omi.core.SdSync
+import omi.core.SilenceGate
 import omi.core.Spool
 import omi.core.Uploader
 import org.json.JSONObject
@@ -68,6 +69,10 @@ class PendantService : Service() {
     private var firmware = ""
     private var tts: TextToSpeech? = null
     private var stopping = false
+    private val gate = SilenceGate()
+    private var fast = false // high Bluetooth priority, only while setting up or reading the SD card
+    private var audioOn = false // audio notifications switched on at the pendant
+    private var askUntil = 0L // poll fast until then (an ask is waiting for its answer)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -170,15 +175,16 @@ class PendantService : Service() {
         g.getService(service)?.getCharacteristic(ch)?.let { g.readCharacteristic(it) } ?: false
     }
 
-    private fun notify(service: java.util.UUID, ch: java.util.UUID) = queue { g ->
+    private fun notify(service: java.util.UUID, ch: java.util.UUID, on: Boolean = true) = queue { g ->
         val c = g.getService(service)?.getCharacteristic(ch) ?: return@queue false
-        g.setCharacteristicNotification(c, true)
+        g.setCharacteristicNotification(c, on)
         val d = c.getDescriptor(Proto.CCCD) ?: return@queue false
+        val value = if (on) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
         if (Build.VERSION.SDK_INT >= 33) {
-            g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+            g.writeDescriptor(d, value) == BluetoothGatt.GATT_SUCCESS
         } else {
             @Suppress("DEPRECATION")
-            d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            d.value = value
             @Suppress("DEPRECATION")
             g.writeDescriptor(d)
         }
@@ -203,10 +209,12 @@ class PendantService : Service() {
                     AppState.update { it.copy(pendant = "Connected, setting up", connected = true) }
                     ops.clear(); busy = false
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                    fast = true; audioOn = false
                     if (!g.requestMtu(512)) g.discoverServices()
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                     AppState.update { it.copy(pendant = "Pendant out of reach, waiting for it", connected = false) }
                     flushBatch()
+                    gate.reset()
                     sd.lost()
                     events.add(Json.STOPPED)
                     g.close()
@@ -238,17 +246,20 @@ class PendantService : Service() {
                 val has = g.getService(Proto.SERVICE_SETTINGS) != null
                 AppState.update { it.copy(hasSettings = has, hasHaptic = g.getService(Proto.SERVICE_HAPTIC) != null) }
                 if (has) {
-                    read(Proto.SERVICE_SETTINGS, Proto.MUTE)
+                    if (hasMute()) read(Proto.SERVICE_SETTINGS, Proto.MUTE)
+                    else AppState.update { it.copy(muted = settings.muted) }
                     read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
                     read(Proto.SERVICE_SETTINGS, Proto.GAIN)
                     scope.launch { pullSettings() }
                 }
-                notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA) // audio starts flowing
+                setAudio() // audio starts flowing, unless paused
                 if (g.getService(Sd.SERVICE) != null) {
                     // Then the SD card: the firmware records there only while no phone is connected.
                     notify(Sd.SERVICE, Sd.CONTROL)
                     queue { sd.start(); false }
                 }
+                // Then a calmer link: audio is about 2 KB/s, so the pendant's radio can sleep between packets.
+                queue { if (!sd.reading) relax(it); false }
                 AppState.update { it.copy(pendant = "Listening", connected = true, problem = "") }
                 notifyStatus()
             }
@@ -321,15 +332,36 @@ class PendantService : Service() {
         }
     }
 
+    /** Back to balanced Bluetooth: saves battery on the phone and the pendant. */
+    private fun relax(g: BluetoothGatt) {
+        if (!fast) return
+        fast = false
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+    }
+
+    /** Firmware with a mute switch (3.0.24 on) mutes itself; older (3.0.21) is told to stop sending audio. */
+    private fun hasMute() = gatt?.getService(Proto.SERVICE_SETTINGS)?.getCharacteristic(Proto.MUTE) != null
+
+    private fun setAudio() {
+        val want = hasMute() || !settings.muted
+        if (want == audioOn) return
+        audioOn = want
+        if (!want) flushBatch()
+        notify(Proto.SERVICE_AUDIO, Proto.AUDIO_DATA, want)
+    }
+
     /** Writes the saved settings to the pendant; unset ones are left alone. */
     private fun applySettings() {
+        if (gatt == null) return
+        setAudio()
+        if (!hasMute()) AppState.update { it.copy(muted = settings.muted) }
         if (gatt?.getService(Proto.SERVICE_SETTINGS) == null) return
-        write(Proto.SERVICE_SETTINGS, Proto.MUTE, Proto.mute(settings.muted))
+        if (hasMute()) write(Proto.SERVICE_SETTINGS, Proto.MUTE, Proto.mute(settings.muted))
         // The stock light can't change colour, so paused shows as a dimmer light.
         if (settings.muted) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.pausedLight))
         else if (settings.light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.light))
         if (settings.gain >= 0) write(Proto.SERVICE_SETTINGS, Proto.GAIN, Proto.gain(settings.gain))
-        read(Proto.SERVICE_SETTINGS, Proto.MUTE)
+        if (hasMute()) read(Proto.SERVICE_SETTINGS, Proto.MUTE)
         read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
         read(Proto.SERVICE_SETTINGS, Proto.GAIN)
     }
@@ -369,7 +401,8 @@ class PendantService : Service() {
         val now = System.currentTimeMillis()
         when (c.uuid) {
             Proto.AUDIO_DATA -> {
-                batcher.add(v, now)?.let { spool.put(it) }
+                if (settings.muted && !hasMute()) return // paused: a few packets still in flight
+                batcher.add(v, now)?.let { keep(it) }
                 AppState.update { it.copy(packets = it.packets + 1) }
             }
             Proto.BUTTON -> {
@@ -382,21 +415,35 @@ class PendantService : Service() {
                         if (AppState.status.value.marked) buzz(300) else buzz(100)
                     }
                     Proto.BUTTON_DOUBLE -> if (settings.doubleTap != "moment") ble.post { togglePause() }
-                    Proto.BUTTON_RELEASE -> buzz(100) // listening for a question
+                    Proto.BUTTON_RELEASE -> { buzz(100); askUntil = now + 90_000 } // listening for a question
                 }
                 scope.launch { sendEvents() }
             }
             Proto.BATTERY_LEVEL -> battery(v)
             Sd.CONTROL -> {
                 sd.onNotify(v)
+                if (fast && !sd.reading) ble.post { gatt?.let { relax(it) } }
                 AppState.update { it.copy(sdUnread = maxOf(0L, sd.unread - sd.got), sdGot = sd.got, problem = sd.problem.ifEmpty { it.problem }) }
             }
         }
     }
 
     private fun flushBatch() {
-        batcher.cut()?.let { spool.put(it) }
+        batcher.cut()?.let { keep(it) }
     }
+
+    /** A batch goes to the spool, unless it's only room noise and "Skip silence" is on. */
+    @Synchronized
+    private fun keep(b: Batch) {
+        if (!settings.skipSilence) { spool.put(b); return }
+        gate.offer(b).forEach { spool.put(it) }
+        AppState.update { it.copy(skipped = gate.dropped) }
+    }
+
+    /** Mobile data: send every 30 s in bigger runs; Wi-Fi: every 2 s. */
+    private fun metered(): Boolean = try {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    } catch (e: Exception) { false }
 
     // ---- server ----
 
@@ -407,7 +454,8 @@ class PendantService : Service() {
             if (!settings.paired || settings.deviceId.isEmpty()) continue
             val empty = uploader.round() and sdUploader.round()
             sendEvents()
-            wait = if (empty || uploader.lastError.isEmpty()) 2000L else minOf(wait * 2, 60_000L)
+            val calm = if (metered() && System.currentTimeMillis() > askUntil) 30_000L else 2000L
+            wait = if (empty || uploader.lastError.isEmpty()) calm else minOf(maxOf(wait, calm) * 2, 60_000L)
             AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, sdWaiting = sdSpool.count(), problem = uploader.lastError.ifEmpty { sdUploader.lastError }) }
         }
     }
@@ -426,11 +474,19 @@ class PendantService : Service() {
 
     /** Live text, and answers to read aloud; the widgets every minute. */
     private suspend fun pollLoop() {
-        var n = 0
+        var last = 0L
+        var widgets = 0L
+        var pulled = System.currentTimeMillis()
         while (scope.isActive) {
-            delay(4000)
+            delay(2000)
             if (!settings.paired) continue
-            if (n++ % 15 == 0) OmiWidget.refresh(this@PendantService)
+            val now = System.currentTimeMillis()
+            // Fast while the screen shows Omi or an answer is coming; otherwise once a minute.
+            val every = if (AppState.status.value.visible || now < askUntil) 4000L else 60_000L
+            if (now - last < every) continue
+            last = now
+            if (now - widgets >= 60_000) { widgets = now; OmiWidget.refresh(this@PendantService) }
+            if (now - pulled >= 15 * 60_000) { pulled = now; pullSettings() } // changes made on the web page
             try {
                 val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")
                 if (r.code != 200) continue
