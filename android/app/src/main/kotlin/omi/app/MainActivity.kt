@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -62,6 +63,9 @@ import omi.core.Proto
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before super: hands the status and navigation bar sizes to Compose, so
+        // safeDrawingPadding keeps the tabs below the phone's own top bar.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val settings = Settings(this)
         if (settings.paired && settings.pendant.isNotEmpty() && settings.listening) PendantService.start(this)
