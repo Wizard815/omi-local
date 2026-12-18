@@ -452,7 +452,10 @@ class PendantService : Service() {
     private suspend fun uploadLoop() {
         var wait = 2000L
         while (scope.isActive) {
-            delay(wait)
+            // Sleep in 2 s steps so a question asked meanwhile goes at once.
+            var slept = 0L
+            while (slept < wait && System.currentTimeMillis() > askUntil) { delay(2000); slept += 2000 }
+            if (slept == 0L) delay(2000)
             if (!settings.paired || settings.deviceId.isEmpty()) continue
             val onData = metered() && System.currentTimeMillis() > askUntil // a question's audio always goes
             if (onData && settings.wifiOnly) {
