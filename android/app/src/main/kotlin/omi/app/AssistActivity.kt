@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +66,7 @@ class AssistActivity : ComponentActivity() {
         setContent {
             val dark = isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF6FB3D6)) else lightColorScheme(primary = Color(0xFF2F6F8F))) {
-                androidx.compose.material3.Surface { Screen() }
+                androidx.compose.material3.Surface(androidx.compose.ui.Modifier.safeDrawingPadding()) { Screen() }
             }
         }
         if (!settings.paired) state = "Pair the Omi app with your server first."

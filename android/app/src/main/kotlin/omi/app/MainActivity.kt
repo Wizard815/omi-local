@@ -11,6 +11,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,7 +84,8 @@ private fun permissions(): Array<String> = when {
 fun OmiScreen(settings: Settings) {
     var paired by remember { mutableStateOf(settings.paired) }
     var tab by remember { mutableStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
+    // Android 15+ draws apps under the status and navigation bars: keep clear of them.
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (paired) TabRow(selectedTabIndex = tab) {
             Tab(tab == 0, { tab = 0 }, text = { Text("Pendant") })
             Tab(tab == 1, { tab = 1 }, text = { Text("Omi page") })
