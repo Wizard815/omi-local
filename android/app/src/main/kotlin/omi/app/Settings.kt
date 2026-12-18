@@ -33,6 +33,9 @@ class Settings(ctx: Context) {
     var skipSilence: Boolean // keep room noise on the phone (saves mobile data)
         get() = p.getBoolean("skip_silence", true)
         set(v) = p.edit().putBoolean("skip_silence", v).apply()
+    var wifiOnly: Boolean // on mobile data, audio waits on the phone for Wi-Fi (questions still go)
+        get() = p.getBoolean("wifi_only", true)
+        set(v) = p.edit().putBoolean("wifi_only", v).apply()
     var speakAnswers: Boolean
         get() = p.getBoolean("speak", true)
         set(v) = p.edit().putBoolean("speak", v).apply()
