@@ -142,10 +142,11 @@ class CoreTest {
         var seq = 0L
         val quiet = List(100) { 12 + it % 3 }
         val talk = List(100) { if (it % 2 == 0) 70 else 13 }
-        repeat(2) { assertEquals(1, g.offer(batchOf(++seq, quiet)).size) } // still learning the room
+        assertEquals(1, g.offer(batchOf(++seq, quiet)).size) // still learning the room: sent
+        repeat(2) { assertEquals(1, g.offer(batchOf(++seq, quiet)).size) } // the tail after "talk"
         repeat(5) { assertEquals(0, g.offer(batchOf(++seq, quiet)).size) } // quiet: dropped
         val out = g.offer(batchOf(++seq, talk))
-        assertEquals(listOf(7L, 8L), out.map { it.seq }) // the quiet batch before talk goes too
+        assertEquals(listOf(8L, 9L), out.map { it.seq }) // the quiet batch before talk goes too
         assertEquals(1, g.offer(batchOf(++seq, quiet)).size) // and two after
         assertEquals(1, g.offer(batchOf(++seq, quiet)).size)
         assertEquals(0, g.offer(batchOf(++seq, quiet)).size)
