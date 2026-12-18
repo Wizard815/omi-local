@@ -247,7 +247,7 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
                 Button({
                     scanner?.stopScan(scan); finding = false
                     settings.pendant = addr; settings.pendantName = name
-                    PendantService.stop(ctx); PendantService.start(ctx); listening = true
+                    PendantService.switchTo(ctx); listening = true
                 }, Modifier.fillMaxWidth()) { Text("Use $name") }
             }
             OutlinedButton({ scanner?.stopScan(scan); finding = false }) { Text("Stop looking") }

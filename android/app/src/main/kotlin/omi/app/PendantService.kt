@@ -97,6 +97,12 @@ class PendantService : Service() {
             ble.post { applySettings() }
             return START_STICKY
         }
+        if (intent?.action == SWITCH) {
+            // A new pendant was chosen: drop the old connection and connect to it.
+            stopping = false
+            ble.post { disconnect(); connect(false) }
+            return START_STICKY
+        }
         if (intent?.action == STOP) {
             stopping = true
             settings.listening = false
@@ -484,6 +490,13 @@ class PendantService : Service() {
         const val STOP = "omi.STOP"
         const val APPLY = "omi.APPLY"
         const val PAUSE = "omi.PAUSE"
+        const val SWITCH = "omi.SWITCH"
+
+        /** Connects to the newly chosen pendant (starts the service if it isn't running). */
+        fun switchTo(ctx: Context) {
+            Settings(ctx).listening = true
+            ctx.startForegroundService(Intent(ctx, PendantService::class.java).setAction(SWITCH))
+        }
 
         /** Pauses or resumes recording, like a double tap. */
         fun togglePause(ctx: Context) {
