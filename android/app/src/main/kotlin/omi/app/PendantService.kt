@@ -342,8 +342,10 @@ class PendantService : Service() {
     /** Firmware with a mute switch (3.0.24 on) mutes itself; older (3.0.21) is told to stop sending audio. */
     private fun hasMute() = gatt?.getService(Proto.SERVICE_SETTINGS)?.getCharacteristic(Proto.MUTE) != null
 
+    // Muted means nothing is sent, on every firmware: with its own mute switch the
+    // pendant still streams empty frames, so the audio stream is turned off too.
     private fun setAudio() {
-        val want = hasMute() || !settings.muted
+        val want = !settings.muted
         if (want == audioOn) return
         audioOn = want
         if (!want) flushBatch()
@@ -401,7 +403,7 @@ class PendantService : Service() {
         val now = System.currentTimeMillis()
         when (c.uuid) {
             Proto.AUDIO_DATA -> {
-                if (settings.muted && !hasMute()) return // paused: a few packets still in flight
+                if (settings.muted) return // paused: a few packets still in flight, or the firmware's empty frames
                 batcher.add(v, now)?.let { keep(it) }
                 AppState.update { it.copy(packets = it.packets + 1) }
             }
