@@ -360,8 +360,8 @@ class PendantService : Service() {
         if (gatt?.getService(Proto.SERVICE_SETTINGS) == null) return
         if (hasMute()) write(Proto.SERVICE_SETTINGS, Proto.MUTE, Proto.mute(settings.muted))
         // The stock light can't change colour, so paused shows as a dimmer light.
-        if (settings.muted) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.pausedLight))
-        else if (settings.light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(settings.light))
+        val light = lightNow(if (settings.muted) settings.pausedLight else settings.light)
+        if (light >= 0) write(Proto.SERVICE_SETTINGS, Proto.LIGHT, Proto.light(light))
         if (settings.gain >= 0) write(Proto.SERVICE_SETTINGS, Proto.GAIN, Proto.gain(settings.gain))
         if (hasMute()) read(Proto.SERVICE_SETTINGS, Proto.MUTE)
         read(Proto.SERVICE_SETTINGS, Proto.LIGHT)
@@ -396,7 +396,15 @@ class PendantService : Service() {
         val level = v[0].toInt() and 0xff
         AppState.update { it.copy(battery = level) }
         events.add(Json.battery(level))
+        // Pendant battery: the light is its biggest extra draw, so at 20% or less it goes
+        // to 5% (recording carries on); it comes back once charged past 30%.
+        val low = if (lowBattery) level <= 30 else level <= 20
+        if (low != lowBattery) { lowBattery = low; ble.post { applySettings() } }
     }
+
+    private var lowBattery = false
+
+    private fun lightNow(want: Int): Int = if (lowBattery) minOf(if (want >= 0) want else 100, LOW_LIGHT) else want
 
     /** Called on Android's Bluetooth thread for every notification: keep it quick. */
     private fun changed(c: BluetoothGattCharacteristic, v: ByteArray) {
@@ -442,7 +450,14 @@ class PendantService : Service() {
         AppState.update { it.copy(skipped = gate.dropped) }
     }
 
-    /** Mobile data: send every 30 s in bigger runs; Wi-Fi: every 2 s. */
+    /** Mobile data or nobody looking: send every 30 s in bigger runs; otherwise every 2 s. */
+    /** Someone is using Omi now: the app is on screen or an answer is on its way. */
+    private fun awake(): Boolean = AppState.status.value.visible || System.currentTimeMillis() < askUntil
+
+    private fun screenOn(): Boolean = try {
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+    } catch (e: Exception) { true }
+
     private fun metered(): Boolean = try {
         (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
     } catch (e: Exception) { false }
@@ -464,7 +479,9 @@ class PendantService : Service() {
             }
             val empty = uploader.round() and sdUploader.round()
             sendEvents()
-            val calm = if (onData) 30_000L else 2000L
+            // Phone battery: each send wakes the radio, so while nobody is looking and no
+            // answer is due, send every 30 s on Wi-Fi too. Recording doesn't change.
+            val calm = if (onData || !awake()) 30_000L else 2000L
             wait = if (empty || uploader.lastError.isEmpty()) calm else minOf(maxOf(wait, calm) * 2, 60_000L)
             AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, sdWaiting = sdSpool.count(), problem = uploader.lastError.ifEmpty { sdUploader.lastError }) }
         }
@@ -491,11 +508,12 @@ class PendantService : Service() {
             delay(2000)
             if (!settings.paired) continue
             val now = System.currentTimeMillis()
-            // Fast while the screen shows Omi or an answer is coming; otherwise once a minute.
-            val every = if (AppState.status.value.visible || now < askUntil) 4000L else 60_000L
+            // Fast while the screen shows Omi or an answer is coming; once a minute with the
+            // screen on (widgets); every 5 minutes with the screen off, to save the phone's battery.
+            val every = if (awake()) 4000L else if (screenOn()) 60_000L else 5 * 60_000L
             if (now - last < every) continue
             last = now
-            if (now - widgets >= 60_000) { widgets = now; OmiWidget.refresh(this@PendantService) }
+            if (now - widgets >= 60_000 && screenOn()) { widgets = now; OmiWidget.refresh(this@PendantService) }
             if (now - pulled >= 15 * 60_000) { pulled = now; pullSettings() } // changes made on the web page
             try {
                 val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")
@@ -553,6 +571,7 @@ class PendantService : Service() {
 
     companion object {
         const val CHANNEL = "pendant"
+        const val LOW_LIGHT = 5 // light (%) while the pendant's battery is low
         const val STOP = "omi.STOP"
         const val APPLY = "omi.APPLY"
         const val PAUSE = "omi.PAUSE"
