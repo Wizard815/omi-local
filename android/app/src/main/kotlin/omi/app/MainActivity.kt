@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF6FB3D6)) else lightColorScheme(primary = Color(0xFF2F6F8F))) {
-                Surface(Modifier.fillMaxSize()) { OmiScreen(settings) }
+                Surface(Modifier.fillMaxSize()) { OmiScreen(settings, intent.getIntExtra("tab", 0)) }
             }
         }
     }
@@ -88,16 +88,20 @@ private fun permissions(): Array<String> = when {
 }
 
 @Composable
-fun OmiScreen(settings: Settings) {
+fun OmiScreen(settings: Settings, start: Int = 0) {
     var paired by remember { mutableStateOf(settings.paired) }
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(start) }
     // Android 15+ draws apps under the status and navigation bars: keep clear of them.
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (paired) TabRow(selectedTabIndex = tab) {
             Tab(tab == 0, { tab = 0 }, text = { Text("Pendant") })
-            Tab(tab == 1, { tab = 1 }, text = { Text("Omi page") })
+            Tab(tab == 1, { tab = 1 }, text = { Text("To do") })
+            Tab(tab == 2, { tab = 2 }, text = { Text("Omi page") })
         }
-        if (paired && tab == 1) OmiPage(settings.server)
+        if (paired && tab == 2) OmiPage(settings.server)
+        else if (paired && tab == 1) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TodoTab(settings)
+        }
         else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Omi", style = MaterialTheme.typography.headlineMedium)
             if (!paired) PairCard(settings) { paired = true } else PendantCard(settings) { paired = false }
@@ -326,4 +330,57 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
         }) { Text("Unpair this phone") }
     } }
     if (note.isNotEmpty()) Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+}
+
+/** The phone's task list: Omi's to-dos and ALLGlance's, tick off or add. */
+@Composable
+fun TodoTab(settings: Settings) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<Todo>>(emptyList()) }
+    var note by remember { mutableStateOf("Loading") }
+    var text by remember { mutableStateOf("") }
+    var due by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(settings.todoNotes) }
+    fun reload() = scope.launch {
+        val r = withContext(Dispatchers.IO) { Todos.load(ctx) }
+        items = r.items
+        note = r.problem.ifEmpty { if (r.items.isEmpty()) "Nothing to do." else "" }
+        withContext(Dispatchers.IO) { TodoWidget.refresh(ctx) }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { reload() }
+    Text("To do", style = MaterialTheme.typography.headlineMedium)
+    Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { text = it }, label = { Text("New to-do") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(due, { due = it.take(10) }, label = { Text("Due (optional, like 2026-12-24)") }, modifier = Modifier.fillMaxWidth())
+        Button({
+            val t = text.trim(); val d = due.trim()
+            scope.launch {
+                val err = withContext(Dispatchers.IO) { Todos.add(ctx, t, d) }
+                if (err.isEmpty()) { text = ""; due = ""; reload() } else note = err
+            }
+        }, enabled = text.isNotBlank()) { Text("Add") }
+    } }
+    if (note.isNotEmpty()) Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    items.forEach { t ->
+        Card { Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t.text)
+                val where = if (t.kind == "omi") "Heard by Omi" else "ALLGlance"
+                Text(where + if (t.due.isNotEmpty()) " · due ${t.due}" else "", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton({
+                scope.launch {
+                    val err = withContext(Dispatchers.IO) { Todos.done(ctx, t) }
+                    if (err.isEmpty()) reload() else note = err
+                }
+            }, Modifier.semantics { contentDescription = "Done: ${t.text}" }) { Text("Done") }
+        } }
+    }
+    OutlinedButton({ note = "Loading"; reload() }) { Text("Refresh") }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Switch(notes, { notes = it; settings.todoNotes = it }, Modifier.semantics { contentDescription = "Notify me of new to-dos" })
+        Text("Notify me when Omi hears a to-do")
+    }
+    Text("Add the To do widget from your home screen's widget list. For other apps: Omi's page, Devices & keys, has a calendar link for Fossify (through ICSx5).", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

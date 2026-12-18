@@ -251,7 +251,11 @@ async function devices(){
      <h3>Keys</h3><p class="meta">Device keys belong to phones. A read key lets an app (FAITH, Hermes, getmytools) search your conversations over /mcp; it never changes anything.</p>
      ${k.keys.length?`<table><tbody>${k.keys.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.kind}</td><td>${x.last_used?"used "+day(x.last_used):"never used"}</td>
       <td><button class="btn small danger" data-key="${x.id}" aria-label="Remove key ${esc(x.name)}">Remove</button></td></tr>`).join("")}</tbody></table>`:""}
-     <form id="kf" class="row" style="margin-top:10px"><input type="text" id="kn" placeholder="FAITH" aria-label="Read key name" style="max-width:260px"><button class="btn">Make a read key</button></form><div id="ko"></div>`;
+     <form id="kf" class="row" style="margin-top:10px"><input type="text" id="kn" placeholder="FAITH" aria-label="Read key name" style="max-width:260px"><button class="btn">Make a read key</button></form><div id="ko"></div>
+     <h3>Calendar link</h3><p class="meta">For Fossify Calendar or any calendar app: the events Omi heard and your ALLGlance calendar, read-only. Install the free ICSx5 app, add this link there, and the calendar shows up in Fossify. Remove the key above to turn the link off.</p>
+     <button class="btn" id="ckb">Make a calendar link</button><div id="cko"></div>`;
+    $("#ckb").onclick=async()=>{try{const r=await api("POST","/api/keys",{kind:"calendar",name:"Calendar link"});
+      $("#cko").innerHTML=`<p>Copy it now; it won't be shown again.</p><p class="key">${esc(location.origin+"/cal/"+r.key+".ics")}</p>`}catch(e){toast(e.message)}};
     $("#pc").onclick=async()=>{const r=await api("POST","/api/pair-code",{});$("#pco").innerHTML=`<p>Server: <span class="key">${esc(location.origin)}</span></p><p>Code: <span class="code">${esc(r.code)}</span></p>`};
     $("#kf").onsubmit=async ev=>{ev.preventDefault();try{const r=await api("POST","/api/keys",{kind:"read",name:$("#kn").value});
       $("#ko").innerHTML=`<p>Copy it now; it won't be shown again.</p><p class="key">${esc(r.key)}</p>`}catch(e){toast(e.message)}};

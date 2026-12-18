@@ -34,6 +34,49 @@ func (s *Server) moreRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/glance", s.device(s.glance))
 	m.HandleFunc("PUT /api/v1/pendant", s.device(s.setPendant))
 	m.HandleFunc("POST /api/v1/mark", s.device(s.mark))
+
+	// the phone's To do tab and widget: Omi's own to-dos and ALLGlance's open tasks
+	m.HandleFunc("GET /api/v1/actions", s.device(s.actions))
+	m.HandleFunc("POST /api/v1/actions/{id}", s.device(s.setAction))
+	m.HandleFunc("POST /api/v1/todos", s.device(s.addTodo))
+	m.HandleFunc("POST /api/todos", s.page(s.addTodo))
+	m.HandleFunc("GET /cal/{file}", s.icsFeed)
+	m.HandleFunc("GET /api/v1/allglance/tasks", s.device(s.agTasks))
+	m.HandleFunc("POST /api/v1/allglance/tasks/{source}/{tid}", s.device(s.agTaskDone))
+}
+
+// addTodo: {"text","due"} typed on the phone or page. It becomes an Omi to-do
+// and, when ALLGlance is linked, goes to the person's ALLGlance list too.
+func (s *Server) addTodo(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Text, Due string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Text = strings.Join(strings.Fields(in.Text), " ")
+	if in.Text == "" || len(in.Text) > 500 {
+		fail(w, 400, "Write the to-do (up to 500 characters)")
+		return
+	}
+	if in.Due != "" {
+		if _, err := time.Parse(dateFmt, in.Due); err != nil {
+			fail(w, 400, "due is a date like 2026-12-24")
+			return
+		}
+	}
+	ctx, p := r.Context(), person(r)
+	id, err := s.DB.AddAction(ctx, store.Action{Person: p.ID, Text: in.Text, Due: in.Due, Created: time.Now().Unix()})
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	sent := false
+	if s.H.Links != nil && s.H.Links.Status(p.Name)["allglance"] {
+		if err := s.H.Links.AddTask(ctx, s.DB, p, id); err == nil {
+			sent = true
+			go s.H.Links.Flush(context.WithoutCancel(ctx), s.DB)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "allglance": sent})
 }
 
 const dateFmt = "2006-01-02"

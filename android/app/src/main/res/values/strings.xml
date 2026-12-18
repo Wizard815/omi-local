@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Omi</string>
     <string name="widget_description">Today from Omi: the day so far, the next plan and to-do, and a Mark button.</string>
+    <string name="todo_widget_description">Your to-dos from Omi and ALLGlance, with a Done button for each.</string>
 </resources>

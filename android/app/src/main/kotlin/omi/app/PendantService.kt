@@ -485,7 +485,12 @@ class PendantService : Service() {
             val every = if (AppState.status.value.visible || now < askUntil) 4000L else 60_000L
             if (now - last < every) continue
             last = now
-            if (now - widgets >= 60_000) { widgets = now; OmiWidget.refresh(this@PendantService) }
+            if (now - widgets >= 60_000) {
+                widgets = now
+                OmiWidget.refresh(this@PendantService)
+                Todos.notifyNew(this@PendantService)
+                TodoWidget.refresh(this@PendantService)
+            }
             if (now - pulled >= 15 * 60_000) { pulled = now; pullSettings() } // changes made on the web page
             try {
                 val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")

@@ -24,6 +24,12 @@ class Settings(ctx: Context) {
     var listening: Boolean
         get() = p.getBoolean("listening", true)
         set(v) = p.edit().putBoolean("listening", v).apply()
+    var lastTodo: Long // newest to-do already noticed
+        get() = p.getLong("last_todo", 0)
+        set(v) = p.edit().putLong("last_todo", v).apply()
+    var todoNotes: Boolean // a notification when Omi hears a to-do
+        get() = p.getBoolean("todo_notes", true)
+        set(v) = p.edit().putBoolean("todo_notes", v).apply()
     var skipSilence: Boolean // keep room noise on the phone (saves mobile data)
         get() = p.getBoolean("skip_silence", true)
         set(v) = p.edit().putBoolean("skip_silence", v).apply()

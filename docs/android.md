@@ -88,6 +88,15 @@ run on a phone.
 - **Light.** While paused the pendant shows "Light while paused", not the
   normal brightness. A dim light saves the pendant's battery.
 
+## To do
+
+The To do tab lists Omi's to-dos not yet in ALLGlance and the open ALLGlance
+tasks, soonest due first. Done ticks one off (in ALLGlance too); Add makes one
+and sends it to ALLGlance. The To do widget shows the first five with a Done
+button each. Every minute the service checks for new heard to-dos and posts a
+notification (switch on the tab). Tasks.org with DAVx5 on ALLGlance's `/dav`
+shows the same list.
+
 ## The pendant protocol (stock firmware)
 
 | Service / characteristic | UUID | Use |

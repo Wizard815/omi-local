@@ -19,6 +19,11 @@ All JSON. Errors are `{"error": "plain words"}`.
 | `POST /api/v1/voices/train` | start voice training (`{"stop":true}` ends it) → `{"training_until","read"}` |
 | `POST /api/v1/mark` | start or end a marked talk (same as a single tap) → `{"said","marked"}` |
 | `GET /api/v1/glance` | for widgets: `conversations`, `todos`, `next_todo`, `last_title`, `day_title`, `marked`, `next_event` |
+| `GET /api/v1/actions?status=new` | Omi's to-dos (same as the page's) |
+| `POST /api/v1/actions/{id}` | `{"do":"done"\|"dismissed"\|"new"\|"add"}` |
+| `POST /api/v1/todos` | `{"text","due"}`: a typed to-do; goes to ALLGlance too when linked (also `POST /api/todos` for the page) |
+| `GET /api/v1/allglance/tasks` | the person's open ALLGlance tasks |
+| `POST /api/v1/allglance/tasks/{source}/{id}` | `{"done":true}` ticks one off |
 | `POST /api/v1/end` | close the open conversation now |
 
 Codecs: 1 PCM 8-bit, 20 Opus, 21 Opus 16 kHz 320 samples (stock firmware).
@@ -66,6 +71,14 @@ call for the query, behind the Model calls switch):
 | `omi_day` | `date` (YYYY-MM-DD, default today) |
 | `omi_conversation` | `id` |
 | `omi_memories` | none |
+
+## Calendar link (calendar key)
+
+`GET /cal/<omi_cal_ key>.ics` is an iCalendar feed: events Omi heard (30 days
+back, 180 ahead) and the person's ALLGlance calendar (next 14 days, cached 10
+minutes). A heard event already in ALLGlance shows once. Make the link on the
+page (Devices & keys, "Make a calendar link"); remove the key to stop it. A
+calendar key opens nothing else. Fossify Calendar reads it through ICSx5.
 
 ## Health
 

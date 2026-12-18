@@ -352,3 +352,73 @@ func TestHTTP_PhoneSendsTheSDCard(t *testing.T) {
 		t.Fatalf("segments %+v", segs)
 	}
 }
+
+func TestHTTP_PhoneTodosStayWithTheirPerson(t *testing.T) {
+	r := newRig(t)
+	wiz := r.client("Wizard", "wizard-password-1")
+	kid := r.client("Kid", "kid-password-123")
+	wkey := r.pairPhone(wiz, 0)
+	kkey := r.pairPhone(kid, 0)
+	wa := map[string]string{"Authorization": "Bearer " + wkey}
+	ka := map[string]string{"Authorization": "Bearer " + kkey}
+	var got struct{ ID int64 }
+	if res := r.do(nil, "POST", "/api/v1/todos", map[string]string{"text": "  buy   milk ", "due": "2026-12-24"}, wa); res.StatusCode != 200 {
+		t.Fatalf("add %d %s", res.StatusCode, read(res, nil))
+	} else {
+		read(res, &got)
+	}
+	if res := r.do(nil, "POST", "/api/v1/todos", map[string]string{"text": "x", "due": "soon"}, wa); res.StatusCode != 400 {
+		t.Fatalf("bad due: %d", res.StatusCode)
+	}
+	var list struct{ Actions []store.Action }
+	read(r.do(nil, "GET", "/api/v1/actions?status=new", nil, wa), &list)
+	if len(list.Actions) != 1 || list.Actions[0].Text != "buy milk" || list.Actions[0].Due != "2026-12-24" {
+		t.Fatalf("wizard's list %+v", list.Actions)
+	}
+	read(r.do(nil, "GET", "/api/v1/actions?status=new", nil, ka), &list)
+	if len(list.Actions) != 0 {
+		t.Fatalf("the kid sees %+v", list.Actions)
+	}
+	path := fmt.Sprintf("/api/v1/actions/%d", got.ID)
+	if res := r.do(nil, "POST", path, map[string]string{"do": "done"}, ka); res.StatusCode != 404 {
+		t.Fatalf("kid ticked wizard's to-do: %d", res.StatusCode)
+	}
+	if res := r.do(nil, "POST", path, map[string]string{"do": "done"}, wa); res.StatusCode != 200 {
+		t.Fatalf("tick %d %s", res.StatusCode, read(res, nil))
+	}
+	read(r.do(nil, "GET", "/api/v1/actions?status=new", nil, wa), &list)
+	if len(list.Actions) != 0 {
+		t.Fatalf("still open %+v", list.Actions)
+	}
+}
+
+func TestHTTP_CalendarLinkShowsOnlyItsPersonsEvents(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	wiz := r.client("Wizard", "wizard-password-1")
+	day := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
+	r.DB.AddEvent(ctx, store.Event{Person: r.Wiz.ID, Title: "Dentist, then lunch; bring card", Date: day, Time: "14:30", Minutes: 45})
+	r.DB.AddEvent(ctx, store.Event{Person: r.Kid.ID, Title: "Kid's party", Date: day})
+	var k struct{ Key string }
+	read(r.do(wiz, "POST", "/api/keys", map[string]string{"kind": "calendar", "name": "Fossify"}, nil), &k)
+	if !strings.HasPrefix(k.Key, CalendarPrefix) {
+		t.Fatalf("key %q", k.Key)
+	}
+	res := r.do(nil, "GET", "/cal/"+k.Key+".ics", nil, nil)
+	body := read(res, nil)
+	if res.StatusCode != 200 || !strings.Contains(body, `SUMMARY:Dentist\, then lunch\; bring card`) || strings.Contains(body, "party") ||
+		!strings.Contains(body, "BEGIN:VCALENDAR\r\n") || !strings.Contains(body, "DTSTART:") {
+		t.Fatalf("feed %d %s", res.StatusCode, body)
+	}
+	// a calendar key opens nothing else, and other keys don't open the feed
+	if res := r.do(nil, "GET", "/api/v1/actions", nil, map[string]string{"Authorization": "Bearer " + k.Key}); res.StatusCode != 401 {
+		t.Fatalf("calendar key read actions: %d", res.StatusCode)
+	}
+	dev := r.pairPhone(wiz, 0)
+	if res := r.do(nil, "GET", "/cal/"+dev+".ics", nil, nil); res.StatusCode != 404 {
+		t.Fatalf("device key opened the feed: %d", res.StatusCode)
+	}
+	if res := r.do(nil, "GET", "/cal/"+CalendarPrefix+"nope.ics", nil, nil); res.StatusCode != 404 {
+		t.Fatalf("made-up key: %d", res.StatusCode)
+	}
+}

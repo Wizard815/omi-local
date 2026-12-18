@@ -113,10 +113,12 @@ func HashToken(t string) string {
 	return hex.EncodeToString(s[:])
 }
 
-// Key prefixes: a device key for a phone, a read key for an app (MCP).
+// Key prefixes: a device key for a phone, a read key for an app (MCP), a
+// calendar key for a calendar app's link (the .ics feed only).
 const (
-	DevicePrefix = "omi_dev_"
-	ReadPrefix   = "omi_read_"
+	DevicePrefix   = "omi_dev_"
+	ReadPrefix     = "omi_read_"
+	CalendarPrefix = "omi_cal_"
 )
 
 // NewKey makes a key and saves its hash.
@@ -126,10 +128,14 @@ func NewKey(ctx context.Context, db *store.DB, kind string, person int64, name s
 		return "", errors.New("give the key a short name, like \"Wizard's phone\"")
 	}
 	prefix := DevicePrefix
-	if kind == "read" {
+	switch kind {
+	case "read":
 		prefix = ReadPrefix
-	} else if kind != "device" {
-		return "", errors.New("a key is a device key or a read key")
+	case "calendar":
+		prefix = CalendarPrefix
+	case "device":
+	default:
+		return "", errors.New("a key is a device key, a read key or a calendar key")
 	}
 	k := prefix + NewToken()
 	return k, db.AddKey(ctx, HashToken(k), kind, person, name)
