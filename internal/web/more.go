@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -36,6 +37,9 @@ func (s *Server) moreRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/mark", s.device(s.mark))
 
 	// the phone's To do tab and widget: Omi's own to-dos and ALLGlance's open tasks
+	m.HandleFunc("PUT /api/v1/bond", s.device(s.setBond))
+	m.HandleFunc("POST /api/v1/pair-login", s.pairLogin)
+	m.HandleFunc("POST /api/pair-device", s.page(s.pairDevice))
 	m.HandleFunc("GET /api/v1/actions", s.device(s.actions))
 	m.HandleFunc("POST /api/v1/actions/{id}", s.device(s.setAction))
 	m.HandleFunc("POST /api/v1/todos", s.device(s.addTodo))
@@ -512,4 +516,88 @@ func (s *Server) editSegment(w http.ResponseWriter, r *http.Request) {
 	}
 	go s.H.Tick(context.WithoutCancel(r.Context()), time.Now())
 	writeJSON(w, 200, map[string]any{"conversation": conv})
+}
+
+var macRe = regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){5}$`)
+
+// setBond: {"address","name"}, the pendant the phone just picked.
+func (s *Server) setBond(w http.ResponseWriter, r *http.Request) {
+	var in house.Bond
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Address = strings.ToUpper(strings.TrimSpace(in.Address))
+	if !macRe.MatchString(in.Address) || len(in.Name) > 60 || strings.ContainsAny(in.Name, "\n\r") {
+		fail(w, 400, "address is a Bluetooth address like AA:BB:CC:DD:EE:FF")
+		return
+	}
+	ctx, p := r.Context(), person(r)
+	pr := house.ReadPrefs(p.Prefs)
+	pr.Bond = &in
+	if err := s.savePrefs(ctx, p, pr); err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// pairLogin: {"name","password","device"}. The app signs in with the
+// person's Omi login and gets its device key; no code needed. The login's
+// lockout applies, and the session it starts is dropped at once.
+func (s *Server) pairLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name, Password, Device string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	tok, err := Login(ctx, s.DB, in.Name, in.Password)
+	if err != nil {
+		fail(w, 401, err.Error())
+		return
+	}
+	id, err := s.DB.SessionPerson(ctx, HashToken(tok))
+	s.DB.DropSession(ctx, HashToken(tok))
+	if err != nil {
+		fail(w, 500, err.Error())
+		return
+	}
+	s.giveDeviceKey(w, r, id, in.Device)
+}
+
+// pairDevice: {"device"} from a signed-in page session (or Authentik): the
+// app signed in on the Omi page inside it and asks for its key.
+func (s *Server) pairDevice(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Device string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	s.giveDeviceKey(w, r, person(r).ID, in.Device)
+}
+
+// giveDeviceKey makes the phone's key. A phone paired again under the same
+// name replaces its old key, so a reinstall is the same phone in Devices.
+func (s *Server) giveDeviceKey(w http.ResponseWriter, r *http.Request, person int64, device string) {
+	ctx := r.Context()
+	name := clipName(strings.TrimSpace(device))
+	if name == "" {
+		name = "phone"
+	}
+	if keys, err := s.DB.Keys(ctx, person); err == nil {
+		for _, k := range keys {
+			if k.Kind == "device" && k.Name == name && k.Person == person {
+				s.DB.DropKey(ctx, k.Hash, person)
+			}
+		}
+	}
+	key, err := NewKey(ctx, s.DB, "device", person, name)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	p, _ := s.DB.Person(ctx, person)
+	out := map[string]any{"key": key, "person": p.Name}
+	if b := house.ReadPrefs(p.Prefs).Bond; b != nil {
+		out["pendant"] = b
+	}
+	writeJSON(w, 200, out)
 }

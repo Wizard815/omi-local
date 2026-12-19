@@ -42,6 +42,16 @@ class Server(private val base: () -> String, private val key: () -> String) : Po
             return j.getString("key") to j.optString("person")
         }
 
+        /** Signs in with the person's Omi login and gets this phone's key (and the pendant it used last). */
+        fun pairLogin(server: String, name: String, password: String, device: String): JSONObject {
+            val s = Server({ server.trim().trimEnd('/') }, { "" })
+            val body = JSONObject().put("name", name.trim()).put("password", password).put("device", device).toString().toByteArray()
+            val r = s.call("POST", "/api/v1/pair-login", body, auth = false)
+            val j = JSONObject(r.body.ifEmpty { "{}" })
+            if (r.code != 200) throw Exception(j.optString("error", "The server said ${r.code}"))
+            return j
+        }
+
         fun error(r: Reply): String = try { JSONObject(r.body).optString("error", "HTTP ${r.code}") } catch (e: Exception) { "HTTP ${r.code}" }
     }
 }

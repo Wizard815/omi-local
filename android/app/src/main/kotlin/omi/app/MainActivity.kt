@@ -183,23 +183,56 @@ fun PendantSettingsCard(settings: Settings) {
 
 @Composable
 fun PairCard(settings: Settings, onPaired: () -> Unit) {
-    var server by remember { mutableStateOf(settings.server.ifEmpty { "http://" }) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var server by remember { mutableStateOf(settings.server.ifEmpty { "https://" }) }
     var code by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf(Build.MODEL ?: "phone") }
+    var name by remember { mutableStateOf(settings.phoneName.ifEmpty { Build.MODEL ?: "phone" }) }
+    var user by remember { mutableStateOf(settings.person) }
+    var password by remember { mutableStateOf("") }
+    var withCode by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Pair this phone", style = MaterialTheme.typography.titleMedium)
-        Text("On the Omi page, open Devices & keys and make a pairing code. It works once, for 10 minutes.")
+        Text("Sign in", style = MaterialTheme.typography.titleMedium)
+        Text("Use your Omi login. Pairing again under the same phone name replaces the old pairing, and Omi remembers your pendant.")
         OutlinedTextField(server, { server = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(name, { name = it }, label = { Text("This phone's name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Button(onClick = {
+        if (!withCode) {
+            OutlinedTextField(user, { user = it }, label = { Text("Your Omi name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                msg = "Signing in…"
+                scope.launch {
+                    msg = try {
+                        val j = withContext(Dispatchers.IO) { Server.pairLogin(server, user, password, name) }
+                        password = ""
+                        settings.server = server.trim().trimEnd('/'); settings.key = j.getString("key"); settings.person = j.optString("person")
+                        settings.phoneName = name
+                        j.optJSONObject("pendant")?.let { b ->
+                            settings.pendant = b.getString("address"); settings.pendantName = b.optString("name")
+                            PendantService.switchTo(ctx) // the pendant it used last: connect without looking
+                        }
+                        onPaired(); ""
+                    } catch (e: Exception) {
+                        "Couldn't sign in: ${e.message}. Check the address (like https://audio.example.com) and your name and password."
+                    }
+                }
+            }, enabled = user.isNotBlank() && password.isNotEmpty() && server.length > 8) { Text("Sign in and pair") }
+            OutlinedButton({ withCode = true }) { Text("Use a pairing code instead") }
+        } else {
+            Text("On the Omi page, open Devices & keys and make a pairing code. It works once, for 10 minutes. (For Authentik-only logins.)")
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+        if (withCode) Button(onClick = {
             msg = "Pairing…"
             scope.launch {
                 msg = try {
                     val (key, person) = withContext(Dispatchers.IO) { Server.pair(server, code, name) }
-                    settings.server = server; settings.key = key; settings.person = person
+                    settings.server = server.trim().trimEnd('/'); settings.key = key; settings.person = person
+                    settings.phoneName = name
                     onPaired(); ""
                 } catch (e: Exception) {
                     "Couldn't pair: ${e.message}. Check the address (http://<server>:8125) and make a new code."
@@ -263,6 +296,9 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
                     scanner?.stopScan(scan); finding = false
                     settings.pendant = addr; settings.pendantName = name
                     PendantService.switchTo(ctx); listening = true
+                    scope.launch(Dispatchers.IO) { // remembered for the next install
+                        try { Server({ settings.server }, { settings.key }).call("PUT", "/api/v1/bond", org.json.JSONObject().put("address", addr).put("name", name).toString().toByteArray()) } catch (e: Exception) { }
+                    }
                 }, Modifier.fillMaxWidth()) { Text("Use $name") }
             }
             OutlinedButton({ scanner?.stopScan(scan); finding = false }) { Text("Stop looking") }

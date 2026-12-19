@@ -433,3 +433,54 @@ func TestHTTP_EmptyDayHasListsNotNull(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTP_PhoneSignsInToPairAndKeepsItsPendant(t *testing.T) {
+	r := newRig(t)
+	var bad map[string]any
+	if res := r.do(nil, "POST", "/api/v1/pair-login", map[string]string{"name": "Wizard", "password": "nope", "device": "LilGuy"}, nil); res.StatusCode != 401 {
+		t.Fatalf("wrong password: %d", res.StatusCode)
+	} else {
+		read(res, &bad)
+	}
+	var one struct{ Key, Person string }
+	read(r.do(nil, "POST", "/api/v1/pair-login", map[string]string{"name": "Wizard", "password": "wizard-password-1", "device": "LilGuy"}, nil), &one)
+	if !strings.HasPrefix(one.Key, DevicePrefix) || one.Person != "Wizard" {
+		t.Fatalf("pair %+v", one)
+	}
+	auth := map[string]string{"Authorization": "Bearer " + one.Key}
+	if res := r.do(nil, "PUT", "/api/v1/bond", map[string]string{"address": "aa:bb:cc:dd:ee:ff", "name": "Omi"}, auth); res.StatusCode != 200 {
+		t.Fatalf("bond %d", res.StatusCode)
+	}
+	if res := r.do(nil, "PUT", "/api/v1/bond", map[string]string{"address": "nope"}, auth); res.StatusCode != 400 {
+		t.Fatalf("bad bond %d", res.StatusCode)
+	}
+	// a reinstall pairs again under the same name: the old key goes, the pendant comes back
+	var two struct {
+		Key     string
+		Pendant struct{ Address, Name string }
+	}
+	read(r.do(nil, "POST", "/api/v1/pair-login", map[string]string{"name": "Wizard", "password": "wizard-password-1", "device": "LilGuy"}, nil), &two)
+	if two.Pendant.Address != "AA:BB:CC:DD:EE:FF" || two.Key == one.Key {
+		t.Fatalf("second pair %+v", two)
+	}
+	if res := r.do(nil, "GET", "/api/v1/me", nil, auth); res.StatusCode != 401 {
+		t.Fatalf("old key still works: %d", res.StatusCode)
+	}
+	keys, _ := r.DB.Keys(context.Background(), r.Wiz.ID)
+	n := 0
+	for _, k := range keys {
+		if k.Kind == "device" && k.Name == "LilGuy" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d LilGuy keys", n)
+	}
+	// the page way: a signed-in session asks for the key; the kid's bond stays the kid's
+	kid := r.client("Kid", "kid-password-123")
+	var k struct{ Key, Person string }
+	read(r.do(kid, "POST", "/api/pair-device", map[string]string{"device": "KidPhone"}, map[string]string{"X-Omi": "1"}), &k)
+	if k.Person != "Kid" || !strings.HasPrefix(k.Key, DevicePrefix) {
+		t.Fatalf("kid pair %+v", k)
+	}
+}

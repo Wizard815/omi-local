@@ -24,6 +24,9 @@ class Settings(ctx: Context) {
     var listening: Boolean
         get() = p.getBoolean("listening", true)
         set(v) = p.edit().putBoolean("listening", v).apply()
+    var phoneName: String
+        get() = p.getString("phone_name", "") ?: ""
+        set(v) = p.edit().putString("phone_name", v).apply()
     var lastTodo: Long // newest to-do already noticed
         get() = p.getLong("last_todo", 0)
         set(v) = p.edit().putLong("last_todo", v).apply()

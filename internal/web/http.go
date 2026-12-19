@@ -318,17 +318,7 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "That pairing code is wrong or too old. Make a new one on the Omi page (Devices)")
 		return
 	}
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = "phone"
-	}
-	key, err := NewKey(r.Context(), s.DB, "device", p.person, clipName(name))
-	if err != nil {
-		fail(w, 400, err.Error())
-		return
-	}
-	who, _ := s.DB.Person(r.Context(), p.person)
-	writeJSON(w, 200, map[string]any{"key": key, "person": who.Name})
+	s.giveDeviceKey(w, r, p.person, in.Name)
 }
 
 func clipName(s string) string {

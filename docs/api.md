@@ -19,6 +19,8 @@ All JSON. Errors are `{"error": "plain words"}`.
 | `POST /api/v1/voices/train` | start voice training (`{"stop":true}` ends it) → `{"training_until","read"}` |
 | `POST /api/v1/mark` | start or end a marked talk (same as a single tap) → `{"said","marked"}` |
 | `GET /api/v1/glance` | for widgets: `conversations`, `todos`, `next_todo`, `last_title`, `day_title`, `marked`, `next_event` |
+| `POST /api/v1/pair-login` | no key: `{"name","password","device"}` → `{"key","person","pendant"}`; the login lockout applies. Pairing again under the same device name replaces the old key |
+| `PUT /api/v1/bond` | `{"address","name"}`: the pendant last picked, handed back on the next pairing |
 | `GET /api/v1/actions?status=new` | Omi's to-dos (same as the page's) |
 | `POST /api/v1/actions/{id}` | `{"do":"done"\|"dismissed"\|"new"\|"add"}` |
 | `POST /api/v1/todos` | `{"text","due"}`: a typed to-do; goes to ALLGlance too when linked (also `POST /api/todos` for the page) |

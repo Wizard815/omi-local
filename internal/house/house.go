@@ -74,6 +74,15 @@ type Prefs struct {
 	Overseer     *bool    `json:"overseer,omitempty"`      // nil = on for admins, off for members
 	Radio        *bool    `json:"radio,omitempty"`         // pendant news to Radio Tower; nil = on for admins, off for members
 	Pendant      *Pendant `json:"pendant,omitempty"`       // settings the phone writes to the pendant
+	// Bond is the pendant this person last picked in the app, so a new
+	// install connects to it again without looking.
+	Bond *Bond `json:"bond,omitempty"`
+}
+
+// Bond is a pendant's Bluetooth address and name.
+type Bond struct {
+	Address string `json:"address"`
+	Name    string `json:"name,omitempty"`
 }
 
 func ReadPrefs(js string) Prefs {
