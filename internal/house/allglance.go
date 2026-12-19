@@ -2,6 +2,7 @@ package house
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -42,6 +43,24 @@ type AGBlock struct {
 	AllDay    bool   `json:"all_day"`
 	Completed bool   `json:"completed"`
 	Type      string `json:"type"`
+}
+
+// UnmarshalJSON takes the length from duration or duration_minutes: ALLGlance's
+// day blocks carry duration_minutes (repeating ones only that), older ones duration.
+func (b *AGBlock) UnmarshalJSON(data []byte) error {
+	type plain AGBlock
+	var v struct {
+		plain
+		Minutes int `json:"duration_minutes"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*b = AGBlock(v.plain)
+	if b.Duration == 0 {
+		b.Duration = v.Minutes
+	}
+	return nil
 }
 
 // Tasks reads the person's open ALLGlance tasks, every source.
