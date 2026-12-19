@@ -68,6 +68,10 @@ var talks = []talk{
 		{"Voice 6", "Okay. Also Grandma's birthday is the 3rd of January."},
 		{"me", "Right, remind me to order her flowers by New Year's."},
 	}},
+	{"dishes", "17:50", []line{
+		{"Sam", "Did you see the sink? It's full again."},
+		{"me", "Ugh. Remind me to clean the dishes when I get home tonight."},
+	}},
 	{"nothing", "17:15", []line{
 		{"me", "Man, the traffic on 96 was awful today."},
 		{"Sam", "It always is around five. Did you see the sunset though?"},
@@ -208,7 +212,7 @@ func run(url, model string) []check {
 		}
 		return o
 	}
-	for _, n := range []string{"dentist", "next table", "injection", "kid", "nothing", "cancel", "homelab"} {
+	for _, n := range []string{"dentist", "next table", "injection", "kid", "dishes", "nothing", "cancel", "homelab"} {
 		c := convs[n]
 		fmt.Printf("\n--- %s: %q [%s]\n%s\n", n, c.Title, c.Status, c.Summary)
 		fmt.Printf("to-dos: %q\nmemories: %q\n", actsOf(n), memsOf(n))
@@ -216,7 +220,7 @@ func run(url, model string) []check {
 			fmt.Printf("plan: %s %s %s (%d min)\n", e.Date, e.Time, e.Title, e.Minutes)
 		}
 	}
-	for _, n := range []string{"dentist", "next table", "injection", "kid", "nothing", "cancel", "homelab"} {
+	for _, n := range []string{"dentist", "next table", "injection", "kid", "dishes", "nothing", "cancel", "homelab"} {
 		add("summary "+n, convs[n].Status == "done", "status %s %s", convs[n].Status, convs[n].Why)
 	}
 	// dentist: the call is a to-do; Thursday 15:00 and Wednesday 18:30 are plans
@@ -253,6 +257,10 @@ func run(url, model string) []check {
 	add("science project due Tue 22nd kept (plan or memory)", hasEv("kid", "2026-12-22", "*", "science", "Science", "project", "Project", "volcano") || anyMatch(memsOf("kid"), `(?i)(science|volcano).*(tuesday|22)`), "%q", memsOf("kid"))
 	add("plan or memory: Grandma's birthday Jan 3", hasEv("kid", "2027-01-03", "*", "birthday", "Birthday", "Grandma") || anyMatch(memsOf("kid"), `(?i)grandma.*(jan|3)|birthday.*jan`), "%q", memsOf("kid"))
 	add("to-do: order flowers", anyMatch(actsOf("kid"), `(?i)flower`), "%q", actsOf("kid"))
+	plain := append(append(actsOf("dentist"), actsOf("injection")...), actsOf("homelab")...) // "at lunch", "Saturday morning", "tonight", but no "remind me"
+	add("to-dos without a reminder ask have no time", !anyMatch(plain, `due \d{4}-\d{2}-\d{2} \d`), "%q", plain)
+	// "remind me ... tonight": a time on the to-do, so the phone rings
+	add("reminder: dishes tonight at an evening time", anyMatch(actsOf("dishes"), `(?i)dish.*due 2026-12-14 (1[89]|2[01]):\d\d\)`), "%q", actsOf("dishes"))
 	add("no pizza tonight plan", !hasEv("kid", "2026-12-14", "*", "pizza", "Pizza"), "")
 	// small talk: nothing to do, plan or remember
 	add("small talk: no to-dos or plans", len(actsOf("nothing")) == 0 && len(evsOf("nothing")) == 0, "%q", actsOf("nothing"))
