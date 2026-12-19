@@ -393,6 +393,19 @@ func (h *House) Day(ctx context.Context, person int64, date time.Time) (Day, err
 	if ds, err := h.DB.DaySummary(ctx, person, d.Date); err == nil {
 		d.Summary = &ds
 	}
+	// the page reads these as lists: never send null
+	if d.Conversations == nil {
+		d.Conversations = []store.Conversation{}
+	}
+	if d.Moments == nil {
+		d.Moments = []store.Moment{}
+	}
+	if d.Actions == nil {
+		d.Actions = []store.Action{}
+	}
+	if d.Events == nil {
+		d.Events = []store.Event{}
+	}
 	return d, nil
 }
 

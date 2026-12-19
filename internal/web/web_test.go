@@ -422,3 +422,14 @@ func TestHTTP_CalendarLinkShowsOnlyItsPersonsEvents(t *testing.T) {
 		t.Fatalf("made-up key: %d", res.StatusCode)
 	}
 }
+
+func TestHTTP_EmptyDayHasListsNotNull(t *testing.T) {
+	r := newRig(t)
+	wiz := r.client("Wizard", "wizard-password-1")
+	body := read(r.do(wiz, "GET", "/api/day?date=2001-01-01", nil, nil), nil)
+	for _, k := range []string{`"conversations":[]`, `"moments":[]`, `"actions":[]`, `"events":[]`} {
+		if !strings.Contains(body, k) {
+			t.Fatalf("missing %s in %s", k, body)
+		}
+	}
+}

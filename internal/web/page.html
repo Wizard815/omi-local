@@ -113,6 +113,7 @@ async function poll(){
 const voiceOf=(s,v)=>s.voice&&v&&v[s.voice]?`<span class="badge">${esc(v[s.voice])}</span> `:"";
 async function loadDay(){
   try{const d=await api("GET","/api/day?date="+date);const el=$("#day");
+    for(const k of ["conversations","moments","actions","events"])d[k]=d[k]||[];
     const plain=d.conversations.filter(c=>!c.mark),marked=d.conversations.filter(c=>c.mark);
     const card=c=>`<button class="card conv" data-id="${c.id}"><strong>${esc(c.title||"Still listening…")}</strong>${badge(c)}
       <div class="meta">${hm(c.start)} to ${hm(c.end)}</div><div>${esc(c.summary)}</div></button>`;
