@@ -24,13 +24,19 @@ keystore), `OMI_KEYSTORE_PASSWORD`, and optionally `OMI_KEY_ALIAS`
 the CI machine's debug key, which changes every build, so Android makes you
 uninstall before each update. Make a key once with
 `keytool -genkeypair -keystore omi.jks -alias omi -keyalg RSA -validity 10000`.
+The house key is set (2026-12-19) and backed up root-only on the server.
+Never change it: a new key means every phone uninstalls once.
 
-**Status (2026-12-15):** builds and passes its unit tests in CI; not yet
-run on a phone.
+**Status (2026-12-19):** running on Wizard's phone with a CV1 pendant on
+firmware 3.0.21.
 
 ## What the app does
 
-- **Pair.** Server address plus the six-digit code from the Omi page.
+- **Sign in and pair.** Server address, the phone's name, and the Omi login.
+  Pairing again under the same phone name replaces the old pairing, and the
+  server hands back the pendant last picked, so a fresh install connects to
+  it without looking. A six-digit code from the Omi page still works (for
+  Authentik-only logins).
 - **Find my pendant.** Scans for the audio service, or a name starting
   with Omi or Friend. It remembers the pendant and reconnects on its own,
   also after a reboot (boot receiver) when Listening was on.
