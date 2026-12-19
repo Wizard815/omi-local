@@ -33,6 +33,22 @@ class Settings(ctx: Context) {
     var lastTodo: Long // newest to-do already noticed
         get() = p.getLong("last_todo", 0)
         set(v) = p.edit().putLong("last_todo", v).apply()
+    var ringAllglance: Boolean // timed ALLGlance tasks from anywhere ring on this phone too
+        get() = p.getBoolean("ring_allglance", true)
+        set(v) = p.edit().putBoolean("ring_allglance", v).apply()
+    /** The alarms set now (key -> time and words), kept so a reboot or a down ALLGlance doesn't lose them. */
+    val reminderKeys: Set<String>
+        get() = reminders().keys
+    fun reminderAlarm(key: String): Reminders.Alarm? = reminders()[key]
+    private fun reminders(): Map<String, Reminders.Alarm> = try {
+        val o = org.json.JSONObject(p.getString("reminders", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { Reminders.Alarm(k, it.getLong("at"), it.optString("text")) } }
+    } catch (e: Exception) { emptyMap() }
+    fun saveReminders(list: Collection<Reminders.Alarm>) {
+        val o = org.json.JSONObject()
+        for (a in list) o.put(a.key, org.json.JSONObject().put("at", a.at).put("text", a.text))
+        p.edit().putString("reminders", o.toString()).apply()
+    }
     var todoNotes: Boolean // a notification when Omi hears a to-do
         get() = p.getBoolean("todo_notes", true)
         set(v) = p.edit().putBoolean("todo_notes", v).apply()

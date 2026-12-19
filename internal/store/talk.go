@@ -513,6 +513,13 @@ func (d *DB) Action(ctx context.Context, id, person int64) (Action, error) {
 	return a, err
 }
 
+// SetActionText changes a to-do's words and due (when it was renamed or moved
+// where it lives, in ALLGlance).
+func (d *DB) SetActionText(ctx context.Context, id, person int64, text, due string) error {
+	_, err := d.ExecContext(ctx, `UPDATE actions SET text=?, due=? WHERE id=? AND person=?`, text, due, id, person)
+	return err
+}
+
 func (d *DB) SetAction(ctx context.Context, id, person int64, status, ref string) error {
 	_, err := d.ExecContext(ctx, `UPDATE actions SET status=?, ref=? WHERE id=? AND person=?`, status, ref, id, person)
 	return err

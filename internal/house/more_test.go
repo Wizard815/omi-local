@@ -177,7 +177,7 @@ func TestHouse_ToDosSyncBothWaysWithALLGlance(t *testing.T) {
 	}
 	// ticked off in ALLGlance: Omi follows on its next sync
 	w.House.SetDone("42", true)
-	w.H.syncTasks(ctx, w.later(20)) // it syncs every ten minutes
+	w.H.syncTasks(ctx, w.later(20)) // it syncs every five minutes
 	done, _ := w.DB.Actions(ctx, w.Wiz.ID, "done")
 	if len(done) != 2 { // both point at the fake's task 42
 		t.Fatalf("done after sync %+v", done)

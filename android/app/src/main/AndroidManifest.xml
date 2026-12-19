@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- reminders ring at their time: USE_EXACT_ALARM on Android 13+, SCHEDULE_EXACT_ALARM before -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <!-- Only for the Ask screen (the phone's own microphone). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -76,6 +79,8 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/todo_widget" />
         </receiver>
+
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

@@ -113,6 +113,30 @@ button each. Every minute the service checks for new heard to-dos and posts a
 notification (switch on the tab). Tasks.org with DAVx5 on ALLGlance's `/dav`
 shows the same list.
 
+## Reminders
+
+"Remind me to do the dishes tonight" becomes a to-do with a day and a time
+(`2026-12-19 19:00`; tonight is 19:00, this evening 18:00, this afternoon
+15:00, in the morning 08:00). The phone rings it at that time with an alarm,
+even offline, and its Done button ticks it off. The same to-do goes on the
+ALLGlance calendar (dayGLANCE, 15 minutes), where Home Assistant reads it.
+
+ALLGlance is the hub, so it works the other way too. A task with a time added
+in ALLGlance from anywhere (Home Assistant, a kiosk, its page) rings here as
+well ("Ring for ALLGlance tasks with a time", on by default). When a task is
+moved, renamed or ticked off in ALLGlance, the server picks it up within five
+minutes and the phone moves or drops the alarm on its next sync (every five
+minutes while the service runs, and whenever Omi is opened). A restart sets
+the alarms again. What can go wrong:
+
+- A task deleted in ALLGlance keeps its Omi to-do (and alarm): Omi can't tell
+  deleted from "ALLGlance didn't answer". Tick it off in Omi.
+- Calendar events (not tasks) don't ring, so Family dinner and the like stay
+  with Home Assistant's notifications.
+- If Home Assistant also notifies this phone, the same task can show twice.
+- Without the service running (not listening), alarms only update when Omi
+  is opened.
+
 ## The pendant protocol (stock firmware)
 
 | Service / characteristic | UUID | Use |

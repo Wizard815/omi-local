@@ -77,7 +77,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); AppState.update { it.copy(visible = true) } }
+    override fun onResume() {
+        super.onResume()
+        AppState.update { it.copy(visible = true) }
+        Thread { Reminders.sync(applicationContext) }.start() // alarms catch up when Omi is opened
+    }
     override fun onPause() { AppState.update { it.copy(visible = false) }; super.onPause() }
 }
 
@@ -396,6 +400,7 @@ fun TodoTab(settings: Settings) {
     var text by remember { mutableStateOf("") }
     var due by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf(settings.todoNotes) }
+    var ringAg by remember { mutableStateOf(settings.ringAllglance) }
     fun reload() = scope.launch {
         val r = withContext(Dispatchers.IO) { Todos.load(ctx) }
         items = r.items
@@ -436,5 +441,11 @@ fun TodoTab(settings: Settings) {
         Switch(notes, { notes = it; settings.todoNotes = it }, Modifier.semantics { contentDescription = "Notify me of new to-dos" })
         Text("Notify me when Omi hears a to-do")
     }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Switch(ringAg, { ringAg = it; settings.ringAllglance = it; Thread { Reminders.sync(ctx.applicationContext) }.start() },
+            Modifier.semantics { contentDescription = "Ring for ALLGlance tasks with a time" })
+        Text("Ring for ALLGlance tasks with a time too (from Home Assistant, kiosks, its page)")
+    }
+    Text("\"Remind me to … tonight\" rings this phone at that time. Moved or ticked off in ALLGlance, the alarm follows within a few minutes.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text("Add the To do widget from your home screen's widget list. For other apps: Omi's page, Devices & keys, has a calendar link for Fossify (through ICSx5).", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

@@ -541,6 +541,7 @@ class PendantService : Service() {
         var last = 0L
         var widgets = 0L
         var pulled = System.currentTimeMillis()
+        var reminded = 0L
         while (scope.isActive) {
             delay(2000)
             if (!settings.paired) continue
@@ -556,6 +557,8 @@ class PendantService : Service() {
                 if (screenOn()) { OmiWidget.refresh(this@PendantService); TodoWidget.refresh(this@PendantService) }
             }
             if (now - pulled >= 15 * 60_000) { pulled = now; pullSettings() } // changes made on the web page
+            // reminder alarms follow Omi and ALLGlance (moved or ticked off in Home Assistant, a kiosk...)
+            if (now - reminded >= 5 * 60_000) { reminded = now; Reminders.sync(this@PendantService) }
             try {
                 val r = server.call("GET", "/api/v1/live?asks_after=${settings.lastAsk}")
                 if (r.code != 200) continue

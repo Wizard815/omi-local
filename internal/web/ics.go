@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
+
+	"github.com/wizard815/omi-local/internal/house"
 	"time"
 )
 
@@ -12,17 +13,13 @@ import (
 // events Omi heard and the person's ALLGlance calendar, for apps like ICSx5
 // (which Fossify Calendar then shows). A calendar key reads this feed and
 // nothing else. ALLGlance is read for the next two weeks, at most once every
-// ten minutes per person.
+// ten minutes per person (Omi's own events are always fresh).
 
-type icsCached struct {
-	at   time.Time
-	body string
+// agCached is one person's next two weeks of ALLGlance, read for the feed.
+type agCached struct {
+	at     time.Time
+	blocks []house.AGBlock
 }
-
-var (
-	icsMu    sync.Mutex
-	icsCache = map[int64]icsCached{}
-)
 
 func (s *Server) icsFeed(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSuffix(r.PathValue("file"), ".ics")
@@ -41,18 +38,44 @@ func (s *Server) icsFeed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The link's person is gone", 404)
 		return
 	}
-	icsMu.Lock()
-	c, ok := icsCache[p.ID]
-	icsMu.Unlock()
-	if !ok || time.Since(c.at) > 10*time.Minute {
-		c = icsCached{at: time.Now(), body: s.buildICS(r, p.ID, p.Name)}
-		icsMu.Lock()
-		icsCache[p.ID] = c
-		icsMu.Unlock()
-	}
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write([]byte(c.body))
+	w.Write([]byte(s.buildICS(r, p.ID, p.Name)))
+}
+
+// agFortnight is the person's ALLGlance blocks for the next 14 days, read at
+// most every ten minutes. Omi's own events are never cached: they show at once.
+func (s *Server) agFortnight(r *http.Request, person int64, name string, now time.Time) []house.AGBlock {
+	s.mu.Lock()
+	c, ok := s.agCache[person]
+	s.mu.Unlock()
+	if ok && time.Since(c.at) < 10*time.Minute {
+		return c.blocks
+	}
+	var out []house.AGBlock
+	for i := 0; i < 14; i++ {
+		d := now.AddDate(0, 0, i).Format(dateFmt)
+		blocks, err := s.H.Links.CalendarDay(r.Context(), name, d)
+		if err != nil {
+			if i == 0 {
+				return nil // ALLGlance down: try again next time, the heard events still show
+			}
+			break
+		}
+		for _, x := range blocks {
+			if x.Date == "" {
+				x.Date = d
+			}
+			out = append(out, x)
+		}
+	}
+	s.mu.Lock()
+	if s.agCache == nil {
+		s.agCache = map[int64]agCached{}
+	}
+	s.agCache[person] = agCached{at: time.Now(), blocks: out}
+	s.mu.Unlock()
+	return out
 }
 
 func (s *Server) buildICS(r *http.Request, person int64, name string) string {
@@ -100,19 +123,8 @@ func (s *Server) buildICS(r *http.Request, person int64, name string) string {
 		}
 	}
 	if ag {
-		for i := 0; i < 14; i++ {
-			d := now.AddDate(0, 0, i).Format(dateFmt)
-			blocks, err := s.H.Links.CalendarDay(ctx, name, d)
-			if err != nil {
-				break // ALLGlance down: the heard events still show
-			}
-			for _, x := range blocks {
-				date := x.Date
-				if date == "" {
-					date = d
-				}
-				event(fmt.Sprintf("allglance-%v-%s", x.ID, date), x.Title, date, x.StartTime, x.Duration, x.AllDay)
-			}
+		for _, x := range s.agFortnight(r, person, name, now) {
+			event(fmt.Sprintf("allglance-%v-%s", x.ID, x.Date), x.Title, x.Date, x.StartTime, x.Duration, x.AllDay)
 		}
 	}
 	line("END:VCALENDAR")

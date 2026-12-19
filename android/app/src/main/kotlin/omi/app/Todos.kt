@@ -46,7 +46,8 @@ object Todos {
                 val t = j.getJSONArray("tasks")
                 for (i in 0 until t.length()) {
                     val x = t.getJSONObject(i)
-                    out += Todo("ag", x.getString("id"), x.getString("source"), x.getString("title"), x.optString("due_date").take(10))
+                    out += Todo("ag", x.getString("id"), x.getString("source"), x.getString("title"),
+                        (x.optString("due_date").take(10) + " " + x.optString("start_time").takeIf { !x.optBoolean("all_day") && x.optString("due_date").isNotEmpty() }.orEmpty().let { if (it == "null") "" else it }).trim())
                 }
             }
         } catch (e: Exception) {
@@ -60,7 +61,7 @@ object Todos {
     fun done(ctx: Context, t: Todo): String = try {
         val r = if (t.kind == "omi") server(ctx).call("POST", "/api/v1/actions/${t.id}", """{"do":"done"}""".toByteArray())
         else server(ctx).call("POST", "/api/v1/allglance/tasks/${t.source}/${t.id}", """{"done":true}""".toByteArray())
-        if (r.code == 200) "" else Server.error(r)
+        if (r.code == 200) { Reminders.sync(ctx); "" } else Server.error(r)
     } catch (e: Exception) { "The Omi server isn't answering." }
 
     /** Adds one typed on the phone; "" when it worked. */
@@ -70,6 +71,7 @@ object Todos {
         if (r.code == 200) {
             val s = Settings(ctx)
             s.lastTodo = maxOf(s.lastTodo, JSONObject(r.body).optLong("id")) // no "new to-do" note for your own
+            Reminders.sync(ctx)
             ""
         } else Server.error(r)
     } catch (e: Exception) { "The Omi server isn't answering." }

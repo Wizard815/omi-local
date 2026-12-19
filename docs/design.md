@@ -158,7 +158,7 @@ then doubles up to an hour, and gives up after 48 tries (about two days).
 | Link | What | Token |
 |---|---|---|
 | Overseer | each summarized conversation (title, summary, transcript, memories, action items, tags) as an `omi-conversation` record in `/api/ingest?name=omi` | `OMI_OVERSEER_TOKEN`; on for admins, members opt in on their Settings |
-| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 10 minutes, tasks done in ALLGlance are marked done in Omi, and Done in Omi is sent back. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV; plan edits are sent when made | the person's `OMI_ALLGLANCE_<NAME>` |
+| ALLGlance | action items as tasks, after a tap or on their own (`auto_tasks`); plans as dayGLANCE calendar entries (`auto_calendar`); every 5 minutes, tasks done, renamed or moved in ALLGlance (by Home Assistant, a kiosk, anyone) follow in Omi, and Done in Omi is sent back; a to-do with a time ("tonight") goes on the dayGLANCE calendar and rings on the phone. Uses ALLGlance's REST (`/api/allglance/…`), not CalDAV; plan edits are sent when made | the person's `OMI_ALLGLANCE_<NAME>` |
 | wiki | each summarized conversation as a source in the person's folder (`wiki` pref, `memory_add_source`) | the person's `OMI_WIKI_<NAME>` |
 | Mattermost | evening recap DM from the bot (`recap`, at `recap_hour`) | bot token; the person's `OMI_MATTERMOST_USER_<NAME>` |
 | Radio Tower | pendant news only: battery at 15% or less, not heard from for 2 hours, a firmware update. Once each, checked every 5 minutes, in Wizard's office. Never anything heard. Its desk can post but not read | `OMI_RADIO_KEY`; on for admins, members opt in |

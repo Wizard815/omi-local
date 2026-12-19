@@ -116,8 +116,11 @@ func (l *Links) get(ctx context.Context, url, token string, out any) error {
 	return l.send2(ctx, "GET", url, token, nil, out)
 }
 
-// syncTasks marks Omi to-dos done when they were finished in ALLGlance.
-// It runs every ten minutes for each person with ALLGlance set up.
+// syncTasks brings back what changed in ALLGlance (from its page, Home
+// Assistant, a kiosk, CalDAV) to the Omi to-dos that live there: finished ones
+// are marked done, renamed ones take the new words, and moved ones take the new
+// day and time, so the phone's reminder alarm moves too. It runs every five
+// minutes for each person with ALLGlance set up.
 func (h *House) syncTasks(ctx context.Context, now time.Time) {
 	if h.Links == nil || h.Links.AllglanceURL == "" {
 		return
@@ -126,7 +129,7 @@ func (h *House) syncTasks(ctx context.Context, now time.Time) {
 	for _, p := range people {
 		key := fmt.Sprintf("tasksync_%d", p.ID)
 		if last := h.DB.Setting(ctx, key); last != "" {
-			if t, err := time.Parse(time.RFC3339, last); err == nil && now.Sub(t) < 10*time.Minute {
+			if t, err := time.Parse(time.RFC3339, last); err == nil && now.Sub(t) < 5*time.Minute {
 				continue
 			}
 		}
@@ -143,13 +146,21 @@ func (h *House) syncTasks(ctx context.Context, now time.Time) {
 			log.Printf("omi: ALLGlance tasks for %d: %v", p.ID, err)
 			continue
 		}
-		state := map[string]bool{} // ref -> completed
+		state := map[string]AGTask{}
 		for _, t := range tasks {
-			state[t.Source+":"+t.ID] = t.Completed
+			state[t.Source+":"+t.ID] = t
 		}
 		for _, a := range added {
-			if done, ok := state[a.Ref]; ok && done {
+			t, ok := state[a.Ref]
+			if !ok {
+				continue // gone, or that source didn't answer: leave it be
+			}
+			if t.Completed {
 				h.DB.SetAction(ctx, a.ID, p.ID, "done", a.Ref)
+				continue
+			}
+			if text, due := followTask(a, t); text != a.Text || due != a.Due {
+				h.DB.SetActionText(ctx, a.ID, p.ID, text, due)
 			}
 		}
 	}
@@ -222,4 +233,25 @@ func (h *House) allglanceNotes(ctx context.Context, person int64, now time.Time)
 		fmt.Fprintf(&b, "- %s%s\n", t.Title, map[bool]string{true: " (due " + t.DueDate + ")", false: ""}[t.DueDate != ""])
 	}
 	return b.String()
+}
+
+// followTask is a to-do's words and due after its ALLGlance task changed. A
+// task on the calendar (with a start time) gives "YYYY-MM-DD HH:MM"; an
+// undated or inbox one keeps Omi's due unless ALLGlance has a day for it.
+func followTask(a store.Action, t AGTask) (text, due string) {
+	text, due = a.Text, a.Due
+	if s := strings.TrimSpace(t.Title); s != "" && s != "(untitled)" {
+		text = s
+	}
+	day := dayOf(t.DueDate)
+	if day == "" {
+		return text, due
+	}
+	if t.StartTime != "" && !t.AllDay && clockRe.MatchString(t.StartTime) {
+		return text, day + " " + t.StartTime
+	}
+	if RemindAt(due) != "" && strings.HasPrefix(due, day) {
+		return text, due // same day, ALLGlance just didn't say the time
+	}
+	return text, day
 }

@@ -179,7 +179,12 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 			return nil
 		}
 		task := map[string]any{"title": a.Text, "description": fmt.Sprintf("From Omi (conversation %d)", a.Conversation)}
-		if d := dayOf(a.Due); d != "" {
+		if at := RemindAt(a.Due); at != "" {
+			// A reminder with a time goes on the dayGLANCE calendar at that time, so the
+			// calendar link, Home Assistant and the kiosks remind too.
+			task = map[string]any{"title": a.Text, "notes": fmt.Sprintf("From Omi (conversation %d)", a.Conversation),
+				"source": "dayglance", "start": at, "duration_minutes": 15}
+		} else if d := dayOf(a.Due); d != "" {
 			task["due_date"] = d
 		}
 		body, _ := json.Marshal(task)
@@ -252,6 +257,16 @@ func (l *Links) send(ctx context.Context, db *store.DB, o store.Out) error {
 }
 
 var isoDay = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+// RemindAt is "YYYY-MM-DD HH:MM" when a to-do's due carries a reminder time, else "".
+func RemindAt(due string) string {
+	if m := remindRe.FindString(strings.TrimSpace(due)); m != "" {
+		return m
+	}
+	return ""
+}
+
+var remindRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$`)
 
 func dayOf(s string) string {
 	if m := isoDay.FindString(s); m != "" {

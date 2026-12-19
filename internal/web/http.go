@@ -39,6 +39,8 @@ type Server struct {
 	mu     sync.Mutex
 	pairs  map[string]pairCode
 	misses []time.Time // wrong pairing codes in the last 10 minutes
+
+	agCache map[int64]agCached // the calendar link's ALLGlance part, per person
 }
 
 type pairCode struct {
