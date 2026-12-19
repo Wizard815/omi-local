@@ -47,12 +47,12 @@ label.check input{width:22px;height:22px}
 .ans{white-space:pre-wrap}
 .empty{color:var(--quiet);padding:10px 0}
 .err{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 14px;margin:0 0 12px}
-.key{font-family:ui-monospace,monospace;word-break:break-all;background:var(--chip);padding:8px 10px;border-radius:8px}
+.key{font-family:ui-monospace,monospace;overflow-wrap:anywhere;background:var(--chip);padding:8px 10px;border-radius:8px}
 .code{font:700 34px ui-monospace,monospace;letter-spacing:.2em}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px}
 .login{max-width:380px;margin:12vh auto;background:var(--pane);border:1px solid var(--line);border-radius:14px;padding:24px}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;display:none}
-@media (max-width:760px){.app{grid-template-columns:1fr}.side{flex-direction:row;flex-wrap:wrap;padding:8px}.brand{width:100%;padding-bottom:4px}.spacer{display:none}}
+@media (max-width:760px){.app{grid-template-columns:1fr}.side{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;padding:8px;position:sticky;top:0;z-index:5;scrollbar-width:none}.side::-webkit-scrollbar{display:none}.brand{flex:0 0 auto;padding:0 6px 0 2px}.brand small{display:none}.nav{flex:0 0 auto;white-space:nowrap}.nav[aria-current=page]{box-shadow:inset 0 -3px var(--accent)}.spacer{display:none}table.people tr{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--line)}table.people td{border:0;padding:0}table.people td.grow{grid-column:1/-1}table.people input{max-width:none!important}table.models td.key{white-space:nowrap;word-break:normal}table.models td.meta{overflow-wrap:anywhere;font-size:11px}}
 </style>
 </head>
 <body>
@@ -85,6 +85,8 @@ function render(){
     ${views.map(([k,t])=>`<button class="nav" data-v="${k}" ${view===k?'aria-current="page"':""}>${t}</button>`).join("")}
     <div class="spacer"></div><button class="nav" id="out">Sign out</button></nav><main id="main" tabindex="-1"></main></div>`;
   document.querySelectorAll(".nav[data-v]").forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
+  // Phones: the tabs are one swipeable row; keep the open one in view.
+  document.querySelector(".nav[aria-current=page]")?.scrollIntoView({inline:"center",block:"nearest"});
   $("#out").onclick=async()=>{await api("POST","/api/logout");me=null;render()};
   ({today,calendar,search,ask,memories,todo,devices,settings,admin,conv:conversation})[view.split(":")[0]]();
 }
@@ -239,7 +241,7 @@ async function todo(){
 async function devices(){
   try{const [d,k]=await Promise.all([api("GET","/api/devices"),api("GET","/api/keys")]);
     M().innerHTML=`<h2>Devices & keys</h2><p class="sub">Pair a phone running the Omi app, then pair the pendant inside the app.</p>
-     <div class="card"><h3 style="margin-top:0">Pair a phone</h3><p>In the phone app, enter this server's address and a pairing code. A code works once, for 10 minutes.</p>
+     <div class="card"><h3 style="margin-top:0">Pair a phone</h3><p>In the phone app, enter this server's address and sign in with your Omi name and password. That pairs the phone; no code needed. A pairing code is the fallback for a phone you can't sign in on: it works once, for 10 minutes.</p>
       <button class="btn primary" id="pc">Make a pairing code</button><div id="pco" aria-live="polite"></div></div>
      <h3>Pendants</h3>${d.devices.length?`<table><thead><tr><th>Pendant</th><th>Battery</th><th>Firmware</th><th>Last heard</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
       ${d.devices.map(v=>`<tr><td>${esc(v.name||v.id)}</td><td>${v.battery<0?"unknown":v.battery+"%"}</td><td>${esc(v.firmware||"unknown")}${v.update?`<br><span class="badge good">${esc(v.update.version)} is out</span> <a href="${esc(v.update.url)}" target="_blank" rel="noopener">release</a>`:""}</td><td>${v.last_seen?day(v.last_seen)+" "+hm(v.last_seen):"never"}</td>
@@ -315,13 +317,13 @@ async function admin(){
     M().innerHTML=`<h2>House</h2><p class="sub">People who wear a pendant, and how Omi reaches the rest of the house.</p>
      <div class="card row"><label class="check" style="margin:0"><input type="checkbox" role="switch" id="mcs" ${mc.on?"checked":""} ${mc.forced_off?"disabled":""}> Model calls ${mc.on?"on":"off"}</label>
       ${mc.forced_off?`<span class="badge bad">forced off by OMI_MODEL_CALLS=off</span>`:""}</div>
-     <h3>People</h3><table><tbody>${p.people.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.role}</td><td><form class="row" data-ak="${x.id}" style="gap:6px;margin:0"><input type="text" value="${esc(x.authentik||"")}" placeholder="Authentik username" aria-label="Authentik username for ${esc(x.name)}" style="max-width:180px"><button class="btn small">${x.authentik?"Save":"Link"}</button></form></td><td>${links(x.name)}</td>
+     <h3>People</h3><table class="people"><tbody>${p.people.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.role}</td><td class="grow"><form class="row" data-ak="${x.id}" style="gap:6px;margin:0"><input type="text" value="${esc(x.authentik||"")}" placeholder="Authentik username" aria-label="Authentik username for ${esc(x.name)}" style="max-width:180px"><button class="btn small">${x.authentik?"Save":"Link"}</button></form></td><td class="grow">${links(x.name)}</td>
       <td><button class="btn small" data-pair="${x.id}">Pairing code</button></td></tr>`).join("")}</tbody></table><div id="pairout" aria-live="polite"></div>
      <form id="ap" class="card" style="margin-top:12px"><h3 style="margin-top:0">Add a person</h3><label>Name<input type="text" id="an" required></label>
       <label>Authentik username (optional)<input type="text" id="aa"></label><label>Password (optional with Authentik)<input type="password" id="apw" autocomplete="new-password"></label>
       <button class="btn primary">Add</button></form>
      <h3>Models</h3><div class="card"><p>Argos ${s.argos_up?`<span class="badge good">answering</span>`:`<span class="badge bad">not answering</span>`} <span class="meta">${esc(s.argos_url)}</span></p>
-      <table><tbody><tr><td>Speech to text</td><td class="key">${esc(s.models.speech)}</td><td class="meta">OMI_STT_MODEL</td></tr>
+      <table class="models"><tbody><tr><td>Speech to text</td><td class="key">${esc(s.models.speech)}</td><td class="meta">OMI_STT_MODEL</td></tr>
        <tr><td>Summaries and answers</td><td class="key">${esc(s.models.chat)}</td><td class="meta">OMI_MODEL</td></tr>
        <tr><td>Search by meaning</td><td class="key">${esc(s.models.embed||"off")}</td><td class="meta">OMI_EMBED_MODEL</td></tr>
        <tr><td>Voice labels</td><td class="key">${esc(s.models.voice||"off")}</td><td class="meta">OMI_VOICE_MODEL</td></tr></tbody></table>
