@@ -253,7 +253,13 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
     var speak by remember { mutableStateOf(settings.speakAnswers) }
     var skip by remember { mutableStateOf(settings.skipSilence) }
     var wifi by remember { mutableStateOf(settings.wifiOnly) }
+    var phoneMic by remember { mutableStateOf(settings.phoneMic) }
     var note by remember { mutableStateOf("") }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        phoneMic = ok; settings.phoneMic = ok
+        if (!ok) note = "Omi needs the microphone permission to record with the phone."
+        PendantService.micChanged(ctx)
+    }
     val scope = rememberCoroutineScope()
     val scanner = remember { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner }
     val scan = remember {
@@ -355,6 +361,13 @@ fun PendantCard(settings: Settings, onUnpaired: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(speak, { speak = it; settings.speakAnswers = it })
             Text("Read answers aloud")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(phoneMic, {
+                if (it && ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) askMic.launch(Manifest.permission.RECORD_AUDIO)
+                else { phoneMic = it; settings.phoneMic = it; PendantService.micChanged(ctx) }
+            }, Modifier.semantics { contentDescription = "Use the phone mic when the pendant is away" })
+            Text("Phone mic when the pendant is away: after a minute without the pendant, the phone records instead (silence stays on the phone). It stops when the pendant is back." + if (s.phoneMic) " Recording now." else "")
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(skip, { skip = it; settings.skipSilence = it }, Modifier.semantics { contentDescription = "Skip silence" })

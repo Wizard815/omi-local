@@ -16,6 +16,7 @@ data class Status(
     val sdGot: Long = 0, // SD card records read this session
     val sdWaiting: Int = 0, // SD card chunks waiting on the phone
     val skipped: Long = 0, // quiet batches not sent
+    val phoneMic: Boolean = false, // the phone's mic is recording
     val visible: Boolean = false, // the Omi screen is open: poll fast
     val problem: String = "",
     val live: List<String> = emptyList(),

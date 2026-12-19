@@ -27,6 +27,9 @@ class Settings(ctx: Context) {
     var phoneName: String
         get() = p.getString("phone_name", "") ?: ""
         set(v) = p.edit().putString("phone_name", v).apply()
+    var phoneMic: Boolean // record with the phone's mic while the pendant is away
+        get() = p.getBoolean("phone_mic", false)
+        set(v) = p.edit().putBoolean("phone_mic", v).apply()
     var lastTodo: Long // newest to-do already noticed
         get() = p.getLong("last_todo", 0)
         set(v) = p.edit().putLong("last_todo", v).apply()

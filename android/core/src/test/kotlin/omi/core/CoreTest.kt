@@ -151,4 +151,20 @@ class CoreTest {
         assertEquals(0, g.offer(batchOf(++seq, quiet)).size)
         assertTrue(g.dropped >= 4)
     }
+
+    @Test fun levelGateSendsTalkAndItsEdgesOnly() {
+        val g = LevelGate()
+        val quiet = ShortArray(320) { (if (it % 2 == 0) 40 else -40).toShort() }
+        val talk = ShortArray(320) { (if (it % 2 == 0) 4000 else -4000).toShort() }
+        repeat(50) { assertEquals(false, g.loud(g.level(quiet))) }
+        assertEquals(true, g.loud(g.level(talk)))
+        val b = { n: Long -> Batch(n, n * 2000, 21, ByteArray(4), 1) }
+        assertEquals(0, g.offer(b(1), false).size)
+        assertEquals(0, g.offer(b(2), false).size)
+        assertEquals(listOf(2L, 3L), g.offer(b(3), true).map { it.seq })
+        assertEquals(1, g.offer(b(4), false).size)
+        assertEquals(1, g.offer(b(5), false).size)
+        assertEquals(0, g.offer(b(6), false).size)
+        assertEquals(1L, g.dropped)
+    }
 }

@@ -58,6 +58,10 @@ class PendantService : Service() {
     private lateinit var sdSpool: Spool
     private lateinit var sdUploader: Uploader
     private lateinit var sd: SdSync
+    private lateinit var micSpool: Spool
+    private lateinit var micUploader: Uploader
+    private lateinit var mic: PhoneMic
+    private var awayAt = System.currentTimeMillis() // when the pendant went away
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = ConcurrentLinkedQueue<String>()
     private val bleThread = HandlerThread("omi-ble").apply { start() }
@@ -87,10 +91,15 @@ class PendantService : Service() {
         sdSpool = Spool(File(filesDir, "sd"), maxBytes = 1024L * 1024 * 1024)
         sdUploader = Uploader(sdSpool, server, "sd") { settings.deviceId }
         sd = SdSync({ v -> ble.post { write(Sd.SERVICE, Sd.CONTROL, v) } }, { b -> sdSpool.put(b) })
+        // The phone's own mic, while the pendant is away (Pendant tab switch).
+        micSpool = Spool(File(filesDir, "mic"))
+        micUploader = Uploader(micSpool, server) { "phone-" + settings.phoneName.ifEmpty { "mic" }.replace(Regex("[^A-Za-z0-9_-]"), "") }
+        mic = PhoneMic({ settings.nextSeq() }) { b -> micSpool.put(b) }
         tts = TextToSpeech(this) {}
         startInForeground("Starting")
         scope.launch { uploadLoop() }
         scope.launch { pollLoop() }
+        scope.launch { micLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,6 +109,11 @@ class PendantService : Service() {
         }
         if (intent?.action == APPLY && gatt != null) {
             ble.post { applySettings() }
+            return START_STICKY
+        }
+        if (intent?.action == MIC) {
+            // the phone mic switch changed while Omi is on screen: run as a mic service (or not)
+            startInForeground(AppState.status.value.pendant)
             return START_STICKY
         }
         if (intent?.action == SWITCH) {
@@ -123,6 +137,7 @@ class PendantService : Service() {
         stopping = true
         disconnect()
         flushBatch()
+        mic.stop()
         scope.cancel()
         tts?.shutdown()
         bleThread.quitSafely()
@@ -213,6 +228,7 @@ class PendantService : Service() {
                     if (!g.requestMtu(512)) g.discoverServices()
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                     AppState.update { it.copy(pendant = "Pendant out of reach, waiting for it", connected = false) }
+                    awayAt = System.currentTimeMillis()
                     flushBatch()
                     gate.reset()
                     sd.lost()
@@ -480,13 +496,31 @@ class PendantService : Service() {
                 AppState.update { it.copy(waiting = spool.count(), sdWaiting = sdSpool.count(), problem = "") }
                 continue
             }
-            val empty = uploader.round() and sdUploader.round()
+            val empty = uploader.round() and sdUploader.round() and micUploader.round()
             sendEvents()
             // Phone battery: each send wakes the radio, so while nobody is looking and no
             // answer is due, send every 30 s on Wi-Fi too. Recording doesn't change.
             val calm = if (onData || !awake()) 30_000L else 2000L
             wait = if (empty || uploader.lastError.isEmpty()) calm else minOf(maxOf(wait, calm) * 2, 60_000L)
             AppState.update { it.copy(waiting = spool.count(), sent = uploader.sent, sdWaiting = sdSpool.count(), problem = uploader.lastError.ifEmpty { sdUploader.lastError }) }
+        }
+    }
+
+    /**
+     * The phone's mic fills in while the pendant has been away a minute (or no
+     * pendant is chosen), if the person turned it on and allowed the mic. It
+     * stops as soon as the pendant is back, or on pause.
+     */
+    private suspend fun micLoop() {
+        while (scope.isActive) {
+            delay(5000)
+            val st = AppState.status.value
+            val allowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val want = settings.phoneMic && settings.paired && allowed && micType && !st.connected && !settings.muted &&
+                System.currentTimeMillis() - awayAt > 60_000
+            if (want && !mic.on) { mic.start(); notifyStatus() }
+            if (!want && mic.on) { mic.stop(); notifyStatus() }
+            AppState.update { it.copy(phoneMic = mic.on, skipped = it.skipped.coerceAtLeast(mic.gate.dropped), problem = mic.problem.ifEmpty { it.problem }) }
         }
     }
 
@@ -549,12 +583,23 @@ class PendantService : Service() {
 
     // ---- notification ----
 
+    /** True when the service runs as a microphone service too (needed for the phone mic in the background). */
+    private var micType = false
+
     private fun startInForeground(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Pendant", NotificationManager.IMPORTANCE_LOW))
         val n = notification(text)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else startForeground(1, n)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val canMic = settings.phoneMic &&
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            // Android only allows a microphone service started while Omi is on screen;
+            // from the background (after a reboot) it runs without the phone mic.
+            micType = canMic && try {
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); true
+            } catch (e: Exception) { false }
+            if (!micType) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else startForeground(1, n)
     }
 
     private fun notification(text: String): Notification {
@@ -572,7 +617,7 @@ class PendantService : Service() {
 
     private fun notifyStatus() {
         val s = AppState.status.value
-        val text = (if (s.connected && s.muted) "Paused" else s.pendant) + if (s.battery >= 0) ", battery ${s.battery}%" else ""
+        val text = (if (s.connected && s.muted) "Paused" else if (mic.on) "Recording with the phone mic" else s.pendant) + if (s.battery >= 0) ", battery ${s.battery}%" else ""
         getSystemService(NotificationManager::class.java).notify(1, notification(text))
     }
 
@@ -583,6 +628,13 @@ class PendantService : Service() {
         const val APPLY = "omi.APPLY"
         const val PAUSE = "omi.PAUSE"
         const val SWITCH = "omi.SWITCH"
+        const val MIC = "omi.MIC"
+
+        /** The phone mic switch changed (call while Omi is on screen). */
+        fun micChanged(ctx: Context) {
+            if (!Settings(ctx).listening) return
+            ctx.startForegroundService(Intent(ctx, PendantService::class.java).setAction(MIC))
+        }
 
         /** Connects to the newly chosen pendant (starts the service if it isn't running). */
         fun switchTo(ctx: Context) {

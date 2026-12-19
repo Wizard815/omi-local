@@ -94,6 +94,16 @@ firmware 3.0.21.
 - **Light.** While paused the pendant shows "Light while paused", not the
   normal brightness. A dim light saves the pendant's battery.
 
+## Phone mic
+
+"Phone mic when the pendant is away" (Pendant tab, off by default) records
+with the phone after the pendant has been gone a minute, and stops when it is
+back or on pause. 16 kHz mono, Opus from the phone's own encoder (Android 10+),
+sent in the pendant's packet format as device `phone-<phone name>`. Its
+silence gate (`LevelGate`) uses the samples' loudness, since the phone's Opus
+may be fixed bitrate. Android only lets a microphone service start while Omi
+is on screen: after a reboot the phone mic waits until Omi is opened once.
+
 ## To do
 
 The To do tab lists Omi's to-dos not yet in ALLGlance and the open ALLGlance
