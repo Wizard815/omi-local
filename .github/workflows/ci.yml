@@ -1,6 +1,7 @@
 # Omi CI (docs/android.md, docs/setup.md):
 #   every push: server tests, Android tests and the release APK.
-#   main: the APK on the "apps-latest" pre-release, image ghcr.io/wizard815/omi-local:latest.
+#   main: a release "android-v0.1.<run>" with Omi-android.apk (what the house app store and Obtainium follow),
+#         the same APK on the "apps-latest" pre-release, image ghcr.io/wizard815/omi-local:latest.
 #   the rebuild branch: "apps-next" pre-release and image :next, until it merges.
 name: ci
 
@@ -48,6 +49,7 @@ jobs:
           OMI_KEY_ALIAS: ${{ secrets.OMI_KEY_ALIAS }}
           OMI_KEY_PASSWORD: ${{ secrets.OMI_KEY_PASSWORD }}
           OMI_VERSION_CODE: ${{ github.run_number }}
+          OMI_VERSION_NAME: 0.1.${{ github.run_number }}
         run: |
           ./gradlew --no-daemon :core:test testDebugUnitTest assembleRelease
           mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/Omi-android.apk
@@ -61,6 +63,8 @@ jobs:
     needs: [server, android]
     if: github.ref == 'refs/heads/main' || github.ref_name == 'claude/project-thread-m2ofkj'
     runs-on: ubuntu-24.04
+    # one release at a time, in order: two quick merges must not race on apps-latest
+    concurrency: { group: android-release, cancel-in-progress: false }
     permissions:
       contents: write
     steps:
@@ -73,9 +77,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            # a versioned release per main build: the house app store (C.E.N.T.E.R appstore/) copies these
+            V="0.1.$GITHUB_RUN_NUMBER"
+            if gh release view "android-v$V" >/dev/null 2>&1; then
+              gh release upload "android-v$V" out/Omi-android.apk --clobber
+            else
+              gh release create "android-v$V" out/Omi-android.apk --target "$GITHUB_SHA" --latest \
+                --title "Omi for Android $V" --notes "Install Omi-android.apk on the phone (allow installs from your browser or Obtainium once). Built from ${GITHUB_SHA::7}. See docs/android.md."
+            fi
+            # keep the newest 5 versioned releases
+            gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^android-v' | sort -t. -k3 -n -r | tail -n +6 |
+              while read -r t; do gh release delete "$t" --yes --cleanup-tag; done
+          fi
           if [ "$GITHUB_REF_NAME" = main ]; then tag=apps-latest; title="Omi app (latest from main)"; else tag=apps-next; title="Omi app (rebuild branch, before merge)"; fi
           gh release delete "$tag" --yes --cleanup-tag >/dev/null 2>&1 || true
-          gh release create "$tag" out/Omi-android.apk --prerelease --target "$GITHUB_SHA" --title "$title" \
+          gh release create "$tag" out/Omi-android.apk --prerelease --latest=false --target "$GITHUB_SHA" --title "$title" \
             --notes "Android: Omi-android.apk (allow installs from your browser or file manager). Built from ${GITHUB_SHA::7}. Server image: ghcr.io/wizard815/omi-local. See docs/android.md."
 
   image:
