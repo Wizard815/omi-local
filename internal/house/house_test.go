@@ -45,7 +45,7 @@ func newWorld(t *testing.T) *world {
 		Token: func(kind, person string) string { return w.tokens[kind+"/"+person] }}
 	ac := &argos.Client{URL: fa.URL + "/v1", STT: "whisper-1", Chat: "omi", Embed: "omi-embed",
 		On: func(ctx context.Context) bool { return db.Setting(ctx, "model_calls") != "off" }}
-	w.H = New(db, ac, Config{Data: t.TempDir(), KeepAudio: 7, Loc: time.UTC}, links)
+	w.H = New(db, ac, Config{Data: t.TempDir(), KeepAudio: 7, Loc: testLoc(testHour)}, links)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	w.H.Start(ctx, 2)
@@ -65,6 +65,23 @@ func (w *world) say(t *testing.T, person int64, device string, line, ms, quiet i
 	}
 	w.clock += int64(ms + quiet)
 	w.H.Wait()
+}
+
+// testHour is the house's local hour while a test runs. Tests about "today"
+// and "yesterday" broke when CI ran just after midnight; a zone that puts the
+// house at midday keeps every run the same, whatever the clock says.
+var testHour = 12
+
+// testLoc is a fixed zone where it is now about the given hour.
+func testLoc(hour int) *time.Location {
+	now := time.Now().UTC()
+	off := (hour - now.Hour()) * 3600
+	if off > 14*3600 {
+		off -= 24 * 3600
+	} else if off < -12*3600 {
+		off += 24 * 3600
+	}
+	return time.FixedZone("test", off)
 }
 
 func (w *world) later(mins int) time.Time { return time.Now().Add(time.Duration(mins) * time.Minute) }
