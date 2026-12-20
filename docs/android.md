@@ -15,7 +15,9 @@ Build: `cd android && ./gradlew :core:test assembleRelease`. Package
 
 **Download:** CI puts `Omi-android.apk` on the `apps-latest` pre-release
 (from `main`) or `apps-next` (from the rebuild branch) under the repo's
-Releases. The server image is `ghcr.io/wizard815/omi-local:latest`
+Releases. With the house key set, every `main` build is also a numbered
+release `android-v0.1.<run>` (the newest 5 are kept): Obtainium and the house
+app store follow those, because a rolling tag never looks new. The server image is `ghcr.io/wizard815/omi-local:latest`
 (`:next` for the branch).
 
 **Signing:** set repository secrets `OMI_KEYSTORE_B64` (base64 of a
