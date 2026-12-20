@@ -1,6 +1,8 @@
 # Omi CI (docs/android.md, docs/setup.md):
 #   every push: server tests, Android tests and the release APK.
-#   main: the APK on the "apps-latest" pre-release, image ghcr.io/wizard815/omi-local:latest.
+#   main: the APK on the "apps-latest" pre-release, image ghcr.io/wizard815/omi-local:latest,
+#         and, once the permanent key is in the secrets, a release "android-v0.1.<run>"
+#         (what Obtainium and the house app store follow; the newest 5 are kept).
 #   the rebuild branch: "apps-next" pre-release and image :next, until it merges.
 name: ci
 
@@ -29,6 +31,9 @@ jobs:
     defaults:
       run:
         working-directory: android
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+      version: ${{ steps.key.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,16 +43,25 @@ jobs:
           cache: gradle
       # ubuntu-24.04 runners ship the Android SDK (ANDROID_HOME); setup-android@v3 fails on its 'tools' package
       - name: Signing key (repository secret OMI_KEYSTORE_B64, optional)
+        id: key
         env:
           KS: ${{ secrets.OMI_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/omi.jks"; echo "OMI_KEYSTORE=$RUNNER_TEMP/omi.jks" >> "$GITHUB_ENV"; fi
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/omi.jks"; echo "OMI_KEYSTORE=$RUNNER_TEMP/omi.jks" >> "$GITHUB_ENV"
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No OMI_KEYSTORE_B64 secret: the APK is signed with a throwaway key and no versioned release is made (docs/android.md, Signing)."
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=0.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - name: Test and build
         env:
           OMI_KEYSTORE_PASSWORD: ${{ secrets.OMI_KEYSTORE_PASSWORD }}
           OMI_KEY_ALIAS: ${{ secrets.OMI_KEY_ALIAS }}
           OMI_KEY_PASSWORD: ${{ secrets.OMI_KEY_PASSWORD }}
           OMI_VERSION_CODE: ${{ github.run_number }}
+          OMI_VERSION_NAME: ${{ steps.key.outputs.version }}
         run: |
           ./gradlew --no-daemon :core:test testDebugUnitTest assembleRelease
           mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/Omi-android.apk
@@ -61,6 +75,8 @@ jobs:
     needs: [server, android]
     if: github.ref == 'refs/heads/main' || github.ref_name == 'claude/project-thread-m2ofkj'
     runs-on: ubuntu-24.04
+    # one release at a time, in order: two quick merges must not race on the tags
+    concurrency: { group: android-release, cancel-in-progress: false }
     permissions:
       contents: write
     steps:
@@ -77,6 +93,23 @@ jobs:
           gh release delete "$tag" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh release create "$tag" out/Omi-android.apk --prerelease --target "$GITHUB_SHA" --title "$title" \
             --notes "Android: Omi-android.apk (allow installs from your browser or file manager). Built from ${GITHUB_SHA::7}. Server image: ghcr.io/wizard815/omi-local. See docs/android.md."
+      - name: Versioned release (main, permanent key only)
+        if: github.ref == 'refs/heads/main' && needs.android.outputs.signed == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ needs.android.outputs.version }}
+        run: |
+          notes="Install Omi-android.apk on the phone (allow installs from your browser or Obtainium once). Built from ${GITHUB_SHA::7}. See docs/android.md."
+          # a re-run of the same build keeps its version: replace the APK instead of failing
+          if gh release view "android-v$V" >/dev/null 2>&1; then
+            gh release upload "android-v$V" out/Omi-android.apk --clobber
+          else
+            gh release create "android-v$V" out/Omi-android.apk --target "$GITHUB_SHA" --latest \
+              --title "Omi for Android $V" --notes "$notes"
+          fi
+          # keep the newest 5 versioned releases
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^android-v' | sort -t. -k3 -n -r | tail -n +6 |
+            while read -r t; do gh release delete "$t" --yes --cleanup-tag; done
 
   image:
     needs: server
