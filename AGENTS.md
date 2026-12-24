@@ -50,3 +50,5 @@ Read [docs/design.md](docs/design.md) first.
   `libopus` (Alpine `opus-dev`, Debian `libopus-dev`).
 - When ports, links or tokens change, update C.E.N.T.E.R
   (`systems/omi.md`, `docs/connections.md`, `docs/ports.md`).
+
+Where the work stands and what is next (2026-12-24): [HANDOFF.md](HANDOFF.md).
